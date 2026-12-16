@@ -38,7 +38,7 @@ public class BapeHackScreen extends Screen {
         super(Text.literal("BapeHack"));
     }
 
-    private int ph() { return PH; }
+    private int ph() { return page == 1 ? 190 : PH; }
     private int px() { return (this.width - PW) / 2; }
     private int py() { return TOP + offY; }
 
@@ -165,9 +165,11 @@ public class BapeHackScreen extends Screen {
                 moduleCard(c, mx, my, id);
             }
         } else if (page == 1) {
-            header(c, mx, my, "HideCart");
+            header(c, mx, my, "HideEntity");
             row(c, mx, my, 0, "Ukryj wagony", BapeHackClient.hideMinecarts);
             row(c, mx, my, 1, "Bez kolizji wagonów", BapeHackClient.noMinecartHit);
+            row(c, mx, my, 2, "Ukryj Obrazy", BapeHackClient.hidePaintings);
+            row(c, mx, my, 3, "Ukryj Banery", BapeHackClient.hideBanners);
         } else {
             header(c, mx, my, "NameProtect");
             c.drawText(this.textRenderer, "Ukryj nick", x + 10, y + 34, TEXT_DIM, false);
@@ -224,6 +226,14 @@ public class BapeHackScreen extends Screen {
                 }
                 if (in(mx, my, cardX(0), cardY(1), cardW(true), CH)) {
                     BapeHackClient.noMinecartHit = !BapeHackClient.noMinecartHit;
+                    return true;
+                }
+                if (in(mx, my, cardX(0), cardY(2), cardW(true), CH)) {
+                    BapeHackClient.hidePaintings = !BapeHackClient.hidePaintings;
+                    return true;
+                }
+                if (in(mx, my, cardX(0), cardY(3), cardW(true), CH)) {
+                    BapeHackClient.hideBanners = !BapeHackClient.hideBanners;
                     return true;
                 }
             }
