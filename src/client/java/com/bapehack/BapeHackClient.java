@@ -4,6 +4,7 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.block.BlockState;
@@ -13,6 +14,7 @@ import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.entity.decoration.ItemFrameEntity;
+import net.minecraft.entity.decoration.painting.PaintingEntity;
 import net.minecraft.registry.tag.ItemTags;
 import net.minecraft.util.ActionResult;
 import net.minecraft.util.Util;
@@ -114,6 +116,15 @@ public class BapeHackClient implements ClientModInitializer {
             if (entity instanceof ItemFrameEntity frame
                     && frame.getHeldItemStack().isEmpty()
                     && !player.getStackInHand(hand).isEmpty()) {
+                return ActionResult.FAIL;
+            }
+            return ActionResult.PASS;
+        });
+
+        // HideEntity: nie mozna niszczyc obrazow (atak jest blokowany)
+        AttackEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
+            if (hideEntityEnabled && hidePaintings && world.isClient()
+                    && entity instanceof PaintingEntity) {
                 return ActionResult.FAIL;
             }
             return ActionResult.PASS;
@@ -255,6 +266,8 @@ public class BapeHackClient implements ClientModInitializer {
         }
         hideEntityEnabled = Boolean.parseBoolean(p.getProperty("hideEntityEnabled",
                 p.getProperty("hideCartEnabled", "false")).trim());
+        hideMinecarts = Boolean.parseBoolean(p.getProperty("hideMinecarts", "false").trim());
+        noMinecartHit = Boolean.parseBoolean(p.getProperty("noMinecartHit", "false").trim());
         hidePaintings = Boolean.parseBoolean(p.getProperty("hidePaintings", "false").trim());
         hideBanners = Boolean.parseBoolean(p.getProperty("hideBanners", "false").trim());
         antyItemFrameEnabled = Boolean.parseBoolean(p.getProperty("antyItemFrameEnabled", "false").trim());
