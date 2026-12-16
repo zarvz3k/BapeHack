@@ -31,15 +31,17 @@ import java.util.regex.Pattern;
 
 public class BapeHackClient implements ClientModInitializer {
 
-    // moduly: 0 HideCart, 1 AntyItemFrame, 2 NameProtect, 3 SwingThrough
-    public static final String[] MODULE_NAMES = {"HideCart", "AntyItemFrame", "NameProtect", "SwingThrough"};
+    // moduly: 0 HideEntity, 1 AntyItemFrame, 2 NameProtect, 3 SwingThrough
+    public static final String[] MODULE_NAMES = {"HideEntity", "AntyItemFrame", "NameProtect", "SwingThrough"};
     public static final int[] binds = {-1, -1, -1, -1};   // kod klawisza GLFW, -1 = brak
     private static final boolean[] prevDown = new boolean[4];
 
-    // modul HideCart
-    public static boolean hideCartEnabled = false;
+    // modul HideEntity
+    public static boolean hideEntityEnabled = false;
     public static boolean hideMinecarts = false;
     public static boolean noMinecartHit = false;
+    public static boolean hidePaintings = false;
+    public static boolean hideBanners = false;
 
     // modul AntyItemFrame
     public static boolean antyItemFrameEnabled = false;
@@ -122,7 +124,7 @@ public class BapeHackClient implements ClientModInitializer {
 
     public static boolean isEnabled(int id) {
         return switch (id) {
-            case 0 -> hideCartEnabled;
+            case 0 -> hideEntityEnabled;
             case 1 -> antyItemFrameEnabled;
             case 2 -> nameProtectEnabled;
             default -> swingThroughEnabled;
@@ -132,7 +134,7 @@ public class BapeHackClient implements ClientModInitializer {
     public static void toggle(int id) {
         boolean now = !isEnabled(id);
         switch (id) {
-            case 0 -> hideCartEnabled = now;
+            case 0 -> hideEntityEnabled = now;
             case 1 -> antyItemFrameEnabled = now;
             case 2 -> nameProtectEnabled = now;
             default -> swingThroughEnabled = now;
@@ -223,9 +225,11 @@ public class BapeHackClient implements ClientModInitializer {
 
     public static void saveConfig() {
         Properties p = new Properties();
-        p.setProperty("hideCartEnabled", String.valueOf(hideCartEnabled));
+        p.setProperty("hideEntityEnabled", String.valueOf(hideEntityEnabled));
         p.setProperty("hideMinecarts", String.valueOf(hideMinecarts));
         p.setProperty("noMinecartHit", String.valueOf(noMinecartHit));
+        p.setProperty("hidePaintings", String.valueOf(hidePaintings));
+        p.setProperty("hideBanners", String.valueOf(hideBanners));
         p.setProperty("antyItemFrameEnabled", String.valueOf(antyItemFrameEnabled));
         p.setProperty("nameProtectEnabled", String.valueOf(nameProtectEnabled));
         p.setProperty("nameHide", nameHide);
@@ -249,9 +253,10 @@ public class BapeHackClient implements ClientModInitializer {
         } catch (IOException e) {
             return;
         }
-        hideCartEnabled = Boolean.parseBoolean(p.getProperty("hideCartEnabled", "false").trim());
-        hideMinecarts = Boolean.parseBoolean(p.getProperty("hideMinecarts", "false").trim());
-        noMinecartHit = Boolean.parseBoolean(p.getProperty("noMinecartHit", "false").trim());
+        hideEntityEnabled = Boolean.parseBoolean(p.getProperty("hideEntityEnabled",
+                p.getProperty("hideCartEnabled", "false")).trim());
+        hidePaintings = Boolean.parseBoolean(p.getProperty("hidePaintings", "false").trim());
+        hideBanners = Boolean.parseBoolean(p.getProperty("hideBanners", "false").trim());
         antyItemFrameEnabled = Boolean.parseBoolean(p.getProperty("antyItemFrameEnabled", "false").trim());
         nameProtectEnabled = Boolean.parseBoolean(p.getProperty("nameProtectEnabled", "false").trim());
         nameHide = p.getProperty("nameHide", "");
