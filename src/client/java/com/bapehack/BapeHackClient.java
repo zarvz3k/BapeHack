@@ -196,17 +196,41 @@ public class BapeHackClient implements ClientModInitializer {
 
     // ---------------- SwingThrough ----------------
 
-    // pomijaj bloki w raycascie tylko z mieczem lub siekiera w rece
+    // flaga "pomijaj bloki w raycascie celowania"
     public static void updateSwingScan() {
         MinecraftClient mc = MinecraftClient.getInstance();
-        swingScan = swingThroughEnabled && mc.player != null
+        boolean swing = swingThroughEnabled && mc.player != null
+                && (mc.player.getMainHandStack().isIn(ItemTags.SWORDS)
+                || mc.player.getMainHandStack().isIn(ItemTags.AXES));
+        swingScan = swing || (hideEntityEnabled && hideBanners);
+    }
+
+    public static boolean isSwingBlock(BlockState s) {
+        // banery: tylko HideEntity + Ukryj Banery, niezaleznie od SwingThrough
+        if (hideEntityEnabled && hideBanners
+                && s.getBlock() instanceof net.minecraft.block.AbstractBannerBlock) {
+            return true;
+        }
+        // web i trawa: tylko SwingThrough z mieczem/siekiera
+        if (swingThroughEnabled && mc_holdsWeapon()) {
+            return s.isOf(Blocks.COBWEB) || s.isOf(Blocks.SHORT_GRASS) || s.isOf(Blocks.TALL_GRASS)
+                    || s.isOf(Blocks.FERN) || s.isOf(Blocks.LARGE_FERN);
+        }
+        return false;
+    }
+
+    private static boolean mc_holdsWeapon() {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        return mc.player != null
                 && (mc.player.getMainHandStack().isIn(ItemTags.SWORDS)
                 || mc.player.getMainHandStack().isIn(ItemTags.AXES));
     }
 
-    public static boolean isSwingBlock(BlockState s) {
-        return s.isOf(Blocks.COBWEB) || s.isOf(Blocks.SHORT_GRASS) || s.isOf(Blocks.TALL_GRASS)
-                || s.isOf(Blocks.FERN) || s.isOf(Blocks.LARGE_FERN);
+    private static boolean mc_holdsWeapon() {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        return mc.player != null
+                && (mc.player.getMainHandStack().isIn(ItemTags.SWORDS)
+                || mc.player.getMainHandStack().isIn(ItemTags.AXES));
     }
 
     // ---------------- NameProtect ----------------
