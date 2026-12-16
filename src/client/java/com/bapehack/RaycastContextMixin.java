@@ -1,6 +1,7 @@
 package com.bapehack.mixin;
 
 import com.bapehack.BapeHackClient;
+import net.minecraft.block.AbstractBannerBlock;
 import net.minecraft.block.BlockState;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.shape.VoxelShape;
@@ -18,6 +19,9 @@ public class RaycastContextMixin {
     private void bh$swingThrough(BlockState state, BlockView world, BlockPos pos,
                                  CallbackInfoReturnable<VoxelShape> cir) {
         if (BapeHackClient.swingScan && BapeHackClient.isSwingBlock(state)) {
+            cir.setReturnValue(VoxelShapes.empty());
+        } else if (BapeHackClient.hideEntityEnabled && BapeHackClient.hideBanners
+                && state.getBlock() instanceof AbstractBannerBlock) {
             cir.setReturnValue(VoxelShapes.empty());
         }
     }
