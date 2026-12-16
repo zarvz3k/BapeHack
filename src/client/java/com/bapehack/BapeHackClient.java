@@ -196,13 +196,17 @@ public class BapeHackClient implements ClientModInitializer {
 
     // ---------------- SwingThrough ----------------
 
-    // flaga "pomijaj bloki w raycascie celowania"
-    public static void updateSwingScan() {
+    private static boolean holdsWeapon() {
         MinecraftClient mc = MinecraftClient.getInstance();
-        boolean swing = swingThroughEnabled && mc.player != null
+        return mc.player != null
                 && (mc.player.getMainHandStack().isIn(ItemTags.SWORDS)
                 || mc.player.getMainHandStack().isIn(ItemTags.AXES));
-        swingScan = swing || (hideEntityEnabled && hideBanners);
+    }
+
+    // flaga "pomijaj bloki w raycascie celowania"
+    public static void updateSwingScan() {
+        swingScan = (swingThroughEnabled && holdsWeapon())
+                || (hideEntityEnabled && hideBanners);
     }
 
     public static boolean isSwingBlock(BlockState s) {
@@ -212,25 +216,11 @@ public class BapeHackClient implements ClientModInitializer {
             return true;
         }
         // web i trawa: tylko SwingThrough z mieczem/siekiera
-        if (swingThroughEnabled && mc_holdsWeapon()) {
+        if (swingThroughEnabled && holdsWeapon()) {
             return s.isOf(Blocks.COBWEB) || s.isOf(Blocks.SHORT_GRASS) || s.isOf(Blocks.TALL_GRASS)
                     || s.isOf(Blocks.FERN) || s.isOf(Blocks.LARGE_FERN);
         }
         return false;
-    }
-
-    private static boolean mc_holdsWeapon() {
-        MinecraftClient mc = MinecraftClient.getInstance();
-        return mc.player != null
-                && (mc.player.getMainHandStack().isIn(ItemTags.SWORDS)
-                || mc.player.getMainHandStack().isIn(ItemTags.AXES));
-    }
-
-    private static boolean mc_holdsWeapon() {
-        MinecraftClient mc = MinecraftClient.getInstance();
-        return mc.player != null
-                && (mc.player.getMainHandStack().isIn(ItemTags.SWORDS)
-                || mc.player.getMainHandStack().isIn(ItemTags.AXES));
     }
 
     // ---------------- NameProtect ----------------
