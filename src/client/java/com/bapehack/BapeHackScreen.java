@@ -24,15 +24,16 @@ public class BapeHackScreen extends Screen {
 
     private static final int CH = 30;
 
-    // 0 = glowna, 1 = ustawienia HideCart, 2 = ustawienia NameProtect
+    // 0 = glowna, 1 = HideEntity, 2 = NameProtect, 3 = AutoDripstone
     private int page = 0;
-    private int bindingId = -1; // modul, ktoremu wlasnie ustawiamy bind
+    private int bindingId = -1;
     private boolean closing = false;
     private long animStart = Util.getMeasuringTimeMs();
     private int offY = -2000;
 
     private TextFieldWidget hideField;
     private TextFieldWidget replaceField;
+    private TextFieldWidget dripField;
 
     public BapeHackScreen() {
         super(Text.literal("BapeHack"));
@@ -46,10 +47,10 @@ public class BapeHackScreen extends Screen {
     private int cardY(int row) { return py() + 36 + row * 36; }
     private int cardW(boolean full) { return full ? PW - 20 : (PW - 30) / 2; }
 
-    // modul id -> kolumna id % 2, wiersz id / 2
     private int modX(int id) { return cardX(id % 2); }
     private int modY(int id) { return cardY(id / 2); }
-    private static boolean hasSettings(int id) { return id == 0 || id == 2; }
+    private static boolean hasSettings(int id) { return id == 0 || id == 2 || id == 4; }
+    private static int settingsPage(int id) { return id == 0 ? 1 : (id == 2 ? 2 : 3); }
 
     private static boolean in(double mx, double my, int x, int y, int w, int h) {
         return mx >= x && mx < x + w && my >= y && my < y + h;
@@ -89,18 +90,39 @@ public class BapeHackScreen extends Screen {
         replaceField.setChangedListener(s -> BapeHackClient.nameReplace = s);
         this.addDrawableChild(replaceField);
 
+        dripField = new TextFieldWidget(this.textRenderer, fx, 0, 60, 18, Text.literal("drip"));
+        dripField.setMaxLength(2);
+        dripField.setTextPredicate(s -> s.matches("\\d{0,2}"));
+        dripField.setText(String.valueOf(BapeHackClient.getDripDelay()));
+        dripField.setChangedListener(s -> {
+            if (s.isEmpty()) return;
+            try {
+                BapeHackClient.setDripDelay(Integer.parseInt(s));
+            } catch (NumberFormatException ignored) {
+            }
+        });
+        this.addDrawableChild(dripField);
+
         updateFields();
     }
 
     private void updateFields() {
-        boolean v = page == 2 && !closing;
-        hideField.visible = v;
-        hideField.active = v;
-        replaceField.visible = v;
-        replaceField.active = v;
-        if (!v) {
+        boolean nameVis = page == 2 && !closing;
+        hideField.visible = nameVis;
+        hideField.active = nameVis;
+        replaceField.visible = nameVis;
+        replaceField.active = nameVis;
+
+        boolean dripVis = page == 3 && !closing;
+        dripField.visible = dripVis;
+        dripField.active = dripVis;
+
+        if (!nameVis) {
             hideField.setFocused(false);
             replaceField.setFocused(false);
+        }
+        if (!dripVis) {
+            dripField.setFocused(false);
         }
     }
 
@@ -124,10 +146,10 @@ public class BapeHackScreen extends Screen {
         updateAnim();
         hideField.setY(py() + 46);
         replaceField.setY(py() + 84);
+        dripField.setY(py() + 62);
         super.render(c, mx, my, delta);
     }
 
-    // karta modulu na glownej stronie
     private void moduleCard(DrawContext c, int mx, int my, int id) {
         int x = modX(id), y = modY(id), w = cardW(false);
         rrect(c, x, y, w, CH, 6, in(mx, my, x, y, w, CH) ? CARD_HOVER : CARD);
@@ -150,7 +172,6 @@ public class BapeHackScreen extends Screen {
         toggle(c, x + w - 36, y + 9, BapeHackClient.isEnabled(id));
     }
 
-    // panel i napisy pod polami tekstowymi
     @Override
     public void renderBackground(DrawContext c, int mx, int my, float delta) {
         super.renderBackground(c, mx, my, delta);
@@ -170,10 +191,16 @@ public class BapeHackScreen extends Screen {
             row(c, mx, my, 1, "Bez kolizji wagonów", BapeHackClient.noMinecartHit);
             row(c, mx, my, 2, "Ukryj Obrazy", BapeHackClient.hidePaintings);
             row(c, mx, my, 3, "Ukryj Banery", BapeHackClient.hideBanners);
-        } else {
+        } else if (page == 2) {
             header(c, mx, my, "NameProtect");
             c.drawText(this.textRenderer, "Ukryj nick", x + 10, y + 34, TEXT_DIM, false);
             c.drawText(this.textRenderer, "Zamień nick", x + 10, y + 72, TEXT_DIM, false);
+        } else {
+            header(c, mx, my, "AutoDripstone");
+            c.drawText(this.textRenderer, "Opóźnienie (ticki), 1-20", x + 10, y + 34, TEXT_DIM, false);
+            c.drawText(this.textRenderer, "Serwer: " + BapeHackClient.serverKey(), x + 10, y + 90, TEXT_DIM, false);
+            c.drawText(this.textRenderer, "Wartość zapisuje się osobno dla każdego serwera.",
+                    x + 10, y + 104, TEXT_DIM, false);
         }
     }
 
@@ -204,15 +231,16 @@ public class BapeHackScreen extends Screen {
                     bindingId = -1;
                     BapeHackClient.toggle(id);
                 } else if (button == 2) {
-                    bindingId = id;               // srodkowy przycisk: tryb bindowania
+                    bindingId = id;
                 } else if (button == 1 && hasSettings(id)) {
                     bindingId = -1;
-                    page = id == 0 ? 1 : 2;
+                    page = settingsPage(id);
+                    if (page == 3) dripField.setText(String.valueOf(BapeHackClient.getDripDelay()));
                     updateFields();
                 }
                 return true;
             }
-            bindingId = -1; // klik poza kartami anuluje bindowanie
+            bindingId = -1;
         } else {
             if (button == 1 || (button == 0 && in(mx, my, px() + 8, py() + 8, 50, 16))) {
                 page = 0;
@@ -243,10 +271,9 @@ public class BapeHackScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        // tryb bindowania ma pierwszenstwo
         if (bindingId >= 0) {
             if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
-                // anulowanie, bind bez zmian
+                // anulowanie
             } else if (keyCode == GLFW.GLFW_KEY_DELETE || keyCode == GLFW.GLFW_KEY_BACKSPACE) {
                 BapeHackClient.binds[bindingId] = -1;
             } else {
