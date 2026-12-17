@@ -10,7 +10,7 @@ import org.lwjgl.glfw.GLFW;
 public class BapeHackScreen extends Screen {
 
     private static final int PW = 320;
-    private static final int PH = 150;
+    private static final int PH = 180;
     private static final int TOP = 10;
     private static final long ANIM_MS = 300;
 
@@ -161,7 +161,7 @@ public class BapeHackScreen extends Screen {
 
         if (page == 0) {
             c.drawText(this.textRenderer, "BapeHack", x + 12, y + 12, TEXT, true);
-            for (int id = 0; id < 4; id++) {
+            for (int id = 0; id < BapeHackClient.MODULE_NAMES.length; id++) {
                 moduleCard(c, mx, my, id);
             }
         } else if (page == 1) {
@@ -198,7 +198,7 @@ public class BapeHackScreen extends Screen {
         if (closing) return true;
 
         if (page == 0) {
-            for (int id = 0; id < 4; id++) {
+            for (int id = 0; id < BapeHackClient.MODULE_NAMES.length; id++) {
                 if (!in(mx, my, modX(id), modY(id), cardW(false), CH)) continue;
                 if (button == 0) {
                     bindingId = -1;
