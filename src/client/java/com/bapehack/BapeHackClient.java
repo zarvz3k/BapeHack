@@ -6,7 +6,6 @@ import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 import net.fabricmc.fabric.api.event.player.UseEntityCallback;
-import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
@@ -15,12 +14,12 @@ import net.minecraft.block.enums.BlockHalf;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.network.ClientPlayerEntity;
-import net.minecraft.network.packet.c2s.play.PlayerMoveC2SPacket;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.entity.decoration.ItemFrameEntity;
 import net.minecraft.entity.decoration.painting.PaintingEntity;
 import net.minecraft.item.Items;
+import net.minecraft.network.packet.c2s.play.PlayerMoveC2SPacket;
 import net.minecraft.registry.tag.ItemTags;
 import net.minecraft.util.ActionResult;
 import net.minecraft.util.Hand;
@@ -79,6 +78,7 @@ public class BapeHackClient implements ClientModInitializer {
     // odstep miedzy krokami w tickach (2 = wolniej, 1 = szybciej)
     private static final int DRIP_DELAY = 2;
     private static BlockPos dripLast = null;
+    private static BlockHitResult dripHit = null;
 
     // powiadomienie nad sercami: 0.5 s pelne + 0.5 s fade out
     private static final long NOTICE_HOLD_MS = 500;
@@ -178,11 +178,16 @@ public class BapeHackClient implements ClientModInitializer {
             BlockPos hitPos = hit.getBlockPos();
             BlockState hitState = client.world.getBlockState(hitPos);
             BlockPos trap;
+            BlockHitResult placeHit;
             if (hitState.getBlock() instanceof TrapdoorBlock) {
-                trap = hitPos; // celujesz bezposrednio w trapdoor
+                trap = hitPos; // celujesz bezposrednio w trapdoor: stawiamy od jego spodu
+                placeHit = new BlockHitResult(
+                        new Vec3d(trap.getX() + 0.5, trap.getY(), trap.getZ() + 0.5),
+                        Direction.DOWN, trap, false);
             } else {
                 BlockPos placed = hitState.isReplaceable() ? hitPos : hitPos.offset(hit.getSide());
                 trap = placed.up(); // trapdoor nad miejscem dripstone'a
+                placeHit = hit;     // klikamy dokladnie tam, gdzie celujesz
             }
 
             BlockState ts = client.world.getBlockState(trap);
@@ -196,9 +201,10 @@ public class BapeHackClient implements ClientModInitializer {
             if (trap.equals(dripLast)) return; // juz odpalone dla tego miejsca
 
             dripTrap = trap;
+            dripHit = placeHit;
             dripLast = trap;
-            dripStage = 1;
-            dripTimer = DRIP_DELAY;
+            dripStage = 0;
+            dripTimer = 1;
             return;
         }
 
@@ -208,6 +214,7 @@ public class BapeHackClient implements ClientModInitializer {
                 || player.isSneaking()) {
             if (player != null && dripStage >= 3) sendLook(player, player.getYaw(), player.getPitch());
             dripTrap = null;
+            dripHit = null;
             dripStage = 0;
             return;
         }
@@ -218,6 +225,13 @@ public class BapeHackClient implements ClientModInitializer {
                 Direction.UP, dripTrap, false);
 
         switch (dripStage) {
+            case 0 -> {
+                // postaw dripstone pod trapdoorem
+                client.interactionManager.interactBlock(player, Hand.MAIN_HAND, dripHit);
+                player.swingHand(Hand.MAIN_HAND);
+                dripStage = 1;
+                dripTimer = DRIP_DELAY;
+            }
             case 1 -> {
                 Vec3d eye = player.getEyePos();
                 double dx = dripTrap.getX() + 0.5 - eye.x;
@@ -238,6 +252,7 @@ public class BapeHackClient implements ClientModInitializer {
             default -> {
                 sendLook(player, player.getYaw(), player.getPitch()); // wroc glowa
                 dripTrap = null;
+                dripHit = null;
                 dripStage = 0;
             }
         }
@@ -413,4 +428,4 @@ public class BapeHackClient implements ClientModInitializer {
             }
         }
     }
-}   
+}
