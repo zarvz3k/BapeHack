@@ -1,3 +1,304 @@
+package com.bapehack;
+
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
+import net.fabricmc.fabric.api.event.player.UseEntityCallback;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
+import net.minecraft.block.TrapdoorBlock;
+import net.minecraft.block.enums.BlockHalf;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.network.ClientPlayerEntity;
+import net.minecraft.network.packet.c2s.play.PlayerMoveC2SPacket;
+import net.minecraft.client.option.KeyBinding;
+import net.minecraft.client.util.InputUtil;
+import net.minecraft.entity.decoration.ItemFrameEntity;
+import net.minecraft.entity.decoration.painting.PaintingEntity;
+import net.minecraft.item.Items;
+import net.minecraft.registry.tag.ItemTags;
+import net.minecraft.util.ActionResult;
+import net.minecraft.util.Hand;
+import net.minecraft.util.Util;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.Vec3d;
+import org.lwjgl.glfw.GLFW;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Properties;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+public class BapeHackClient implements ClientModInitializer {
+
+    // moduly: 0 HideEntity, 1 AntyItemFrame, 2 NameProtect, 3 SwingThrough, 4 AutoDripstone
+    public static final String[] MODULE_NAMES = {"HideEntity", "AntyItemFrame", "NameProtect", "SwingThrough", "AutoDripstone"};
+    public static final int[] binds = {-1, -1, -1, -1, -1};   // kod klawisza GLFW, -1 = brak
+    private static final boolean[] prevDown = new boolean[5];
+
+    // modul HideEntity
+    public static boolean hideEntityEnabled = false;
+    public static boolean hideMinecarts = false;
+    public static boolean noMinecartHit = false;
+    public static boolean hidePaintings = false;
+    public static boolean hideBanners = false;
+
+    // modul AntyItemFrame
+    public static boolean antyItemFrameEnabled = false;
+
+    // modul NameProtect
+    public static boolean nameProtectEnabled = false;
+    public static String nameHide = "";
+    public static String nameReplace = "";
+    private static volatile Pattern namePattern;
+    private static volatile String patternFor = "";
+
+    // modul SwingThrough
+    public static boolean swingThroughEnabled = false;
+    public static boolean swingScan = false;
+
+    // modul AutoDripstone
+    public static boolean autoDripstoneEnabled = false;
+    private static BlockPos dripTrap = null;
+    private static int dripStage = 0;
+    private static int dripTimer = 0;
+
+    // powiadomienie nad sercami: 0.5 s pelne + 0.5 s fade out
+    private static final long NOTICE_HOLD_MS = 500;
+    private static final long NOTICE_FADE_MS = 500;
+    private static final class Notice {
+        final String name;
+        final boolean on;
+        final long start;
+        Notice(String name, boolean on, long start) {
+            this.name = name;
+            this.on = on;
+            this.start = start;
+        }
+    }
+    private static final List<Notice> notices = new ArrayList<>();
+
+    private static KeyBinding menuKey;
+
+    @Override
+    public void onInitializeClient() {
+        loadConfig();
+
+        menuKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.bapehack.menu",
+                InputUtil.Type.KEYSYM,
+                GLFW.GLFW_KEY_RIGHT_CONTROL,
+                "BapeHack"));
+
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            while (menuKey.wasPressed()) {
+                if (client.currentScreen == null) {
+                    client.setScreen(new BapeHackScreen());
+                }
+            }
+
+            // wlasne bindy modulow
+            long handle = client.getWindow().getHandle();
+            for (int i = 0; i < binds.length; i++) {
+                if (binds[i] < 0) {
+                    prevDown[i] = false;
+                    continue;
+                }
+                boolean down = InputUtil.isKeyPressed(handle, binds[i]);
+                if (down && !prevDown[i] && client.currentScreen == null) {
+                    toggle(i);
+                }
+                prevDown[i] = down;
+            }
+
+            autoDripstoneTick(client);
+        });
+
+        HudRenderCallback.EVENT.register((ctx, tickCounter) -> renderNotice(ctx));
+
+        // AntyItemFrame: nie mozna wlozyc przedmiotu do pustej ramki
+        UseEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
+            if (!antyItemFrameEnabled || !world.isClient()) return ActionResult.PASS;
+            if (entity instanceof ItemFrameEntity frame
+                    && frame.getHeldItemStack().isEmpty()
+                    && !player.getStackInHand(hand).isEmpty()) {
+                return ActionResult.FAIL;
+            }
+            return ActionResult.PASS;
+        });
+
+        // HideEntity: nie mozna niszczyc obrazow (atak jest blokowany)
+        AttackEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
+            if (hideEntityEnabled && hidePaintings && world.isClient()
+                    && entity instanceof PaintingEntity) {
+                return ActionResult.FAIL;
+            }
+            return ActionResult.PASS;
+        });
+
+        // AutoDripstone: po postawieniu dripstone'a pod dolnym trapdoorem uruchom sekwencje
+        UseBlockCallback.EVENT.register((player, world, hand, hit) -> {
+            if (!autoDripstoneEnabled || !world.isClient() || hand != Hand.MAIN_HAND) return ActionResult.PASS;
+            if (!player.getMainHandStack().isOf(Items.POINTED_DRIPSTONE)) return ActionResult.PASS;
+
+            BlockPos placed = world.getBlockState(hit.getBlockPos()).isReplaceable()
+                    ? hit.getBlockPos()
+                    : hit.getBlockPos().offset(hit.getSide());
+            BlockPos trap = placed.up();
+            BlockState st = world.getBlockState(trap);
+            if (st.getBlock() instanceof TrapdoorBlock && !st.isOf(Blocks.IRON_TRAPDOOR)
+                    && st.get(TrapdoorBlock.HALF) == BlockHalf.BOTTOM) {
+                dripTrap = trap;
+                dripStage = 1;
+                dripTimer = 1;
+            }
+            return ActionResult.PASS;
+        });
+    }
+
+    // ---------------- AutoDripstone ----------------
+
+    private static void sendLook(ClientPlayerEntity p, float yaw, float pitch) {
+        p.networkHandler.sendPacket(new PlayerMoveC2SPacket.LookAndOnGround(
+                yaw, pitch, p.isOnGround(), p.horizontalCollision));
+    }
+
+    private static void autoDripstoneTick(MinecraftClient client) {
+        if (dripTrap == null) return;
+        ClientPlayerEntity player = client.player;
+        if (!autoDripstoneEnabled || player == null || client.world == null
+                || client.interactionManager == null || client.currentScreen != null
+                || player.isSneaking()) {
+            // jesli glowa byla obrocona, przywroc prawdziwy obrot
+            if (player != null && dripStage >= 3) sendLook(player, player.getYaw(), player.getPitch());
+            dripTrap = null;
+            dripStage = 0;
+            return;
+        }
+        if (--dripTimer > 0) return;
+
+        BlockHitResult onTrap = new BlockHitResult(
+                new Vec3d(dripTrap.getX() + 0.5, dripTrap.getY() + 0.5, dripTrap.getZ() + 0.5),
+                Direction.UP, dripTrap, false);
+
+        switch (dripStage) {
+            case 1 -> {
+                // obroc glowe (tylko pakiet) w strone trapdoora i otworz
+                Vec3d eye = player.getEyePos();
+                double dx = dripTrap.getX() + 0.5 - eye.x;
+                double dy = dripTrap.getY() + 0.5 - eye.y;
+                double dz = dripTrap.getZ() + 0.5 - eye.z;
+                float yaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
+                float pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)));
+                sendLook(player, yaw, pitch);
+                client.interactionManager.interactBlock(player, Hand.MAIN_HAND, onTrap);
+                dripStage = 2;
+                dripTimer = 1;
+            }
+            case 2 -> {
+                client.interactionManager.interactBlock(player, Hand.MAIN_HAND, onTrap); // zamknij
+                dripStage = 3;
+                dripTimer = 1;
+            }
+            default -> {
+                sendLook(player, player.getYaw(), player.getPitch()); // wroc glowa tam, gdzie patrzysz
+                dripTrap = null;
+                dripStage = 0;
+            }
+        }
+    }
+
+    // ---------------- moduly ----------------
+
+    public static boolean isEnabled(int id) {
+        return switch (id) {
+            case 0 -> hideEntityEnabled;
+            case 1 -> antyItemFrameEnabled;
+            case 2 -> nameProtectEnabled;
+            case 3 -> swingThroughEnabled;
+            default -> autoDripstoneEnabled;
+        };
+    }
+
+    public static void toggle(int id) {
+        boolean now = !isEnabled(id);
+        switch (id) {
+            case 0 -> hideEntityEnabled = now;
+            case 1 -> antyItemFrameEnabled = now;
+            case 2 -> nameProtectEnabled = now;
+            case 3 -> swingThroughEnabled = now;
+            default -> autoDripstoneEnabled = now;
+        }
+        notices.add(new Notice(MODULE_NAMES[id], now, Util.getMeasuringTimeMs()));
+        if (notices.size() > 8) notices.remove(0);
+    }
+
+    public static String keyName(int code) {
+        return InputUtil.Type.KEYSYM.createFromCode(code).getLocalizedText().getString();
+    }
+
+    // ---------------- powiadomienie ----------------
+
+    private static void renderNotice(DrawContext ctx) {
+        if (notices.isEmpty()) return;
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc.player == null || mc.options.hudHidden) return;
+
+        long now = Util.getMeasuringTimeMs();
+        notices.removeIf(n -> now - n.start >= NOTICE_HOLD_MS + NOTICE_FADE_MS);
+
+        int baseY = ctx.getScaledWindowHeight() - 72; // nad sercami
+        int count = notices.size();
+        for (int i = 0; i < count; i++) {
+            Notice n = notices.get(i);
+            long age = now - n.start;
+
+            int a = 255;
+            if (age > NOTICE_HOLD_MS) {
+                a = (int) (255 * (1.0f - (age - NOTICE_HOLD_MS) / (float) NOTICE_FADE_MS));
+            }
+            if (a < 12) continue; // vanilla traktuje bardzo male alfa jako pelne krycie
+
+            int white = (a << 24) | 0xFFFFFF;
+            int state = (a << 24) | (n.on ? 0x55FF55 : 0xFF5555);
+
+            String left = n.name + " - ";
+            String right = n.on ? "ON" : "OFF";
+            int total = mc.textRenderer.getWidth(left) + mc.textRenderer.getWidth(right);
+            int x = (ctx.getScaledWindowWidth() - total) / 2;
+            int y = baseY - (count - 1 - i) * 11; // najnowsze na dole, starsze wyzej
+
+            ctx.drawTextWithShadow(mc.textRenderer, left, x, y, white);
+            ctx.drawTextWithShadow(mc.textRenderer, right, x + mc.textRenderer.getWidth(left), y, state);
+        }
+    }
+
+    // ---------------- SwingThrough ----------------
+
+    private static boolean holdsWeapon() {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        return mc.player != null
+                && (mc.player.getMainHandStack().isIn(ItemTags.SWORDS)
+                || mc.player.getMainHandStack().isIn(ItemTags.AXES));
+    }
+
+    // flaga "pomijaj bloki w raycascie celowania"
+    public static void updateSwingScan() {
+        swingScan = (swingThroughEnabled && holdsWeapon())
+                || (hideEntityEnabled && hideBanners);
     }
 
     public static boolean isSwingBlock(BlockState s) {
@@ -57,3 +358,37 @@
         }
         try (OutputStream out = Files.newOutputStream(configPath())) {
             p.store(out, "BapeHack");
+        } catch (IOException ignored) {
+        }
+    }
+
+    private static void loadConfig() {
+        Path path = configPath();
+        if (!Files.exists(path)) return;
+        Properties p = new Properties();
+        try (InputStream in = Files.newInputStream(path)) {
+            p.load(in);
+        } catch (IOException e) {
+            return;
+        }
+        hideEntityEnabled = Boolean.parseBoolean(p.getProperty("hideEntityEnabled",
+                p.getProperty("hideCartEnabled", "false")).trim());
+        hideMinecarts = Boolean.parseBoolean(p.getProperty("hideMinecarts", "false").trim());
+        noMinecartHit = Boolean.parseBoolean(p.getProperty("noMinecartHit", "false").trim());
+        hidePaintings = Boolean.parseBoolean(p.getProperty("hidePaintings", "false").trim());
+        hideBanners = Boolean.parseBoolean(p.getProperty("hideBanners", "false").trim());
+        antyItemFrameEnabled = Boolean.parseBoolean(p.getProperty("antyItemFrameEnabled", "false").trim());
+        nameProtectEnabled = Boolean.parseBoolean(p.getProperty("nameProtectEnabled", "false").trim());
+        nameHide = p.getProperty("nameHide", "");
+        nameReplace = p.getProperty("nameReplace", "");
+        swingThroughEnabled = Boolean.parseBoolean(p.getProperty("swingThroughEnabled", "false").trim());
+        autoDripstoneEnabled = Boolean.parseBoolean(p.getProperty("autoDripstoneEnabled", "false").trim());
+        for (int i = 0; i < binds.length; i++) {
+            try {
+                binds[i] = Integer.parseInt(p.getProperty("bind" + i, "-1").trim());
+            } catch (NumberFormatException e) {
+                binds[i] = -1;
+            }
+        }
+    }
+}
