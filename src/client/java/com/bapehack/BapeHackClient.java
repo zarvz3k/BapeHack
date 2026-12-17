@@ -37,7 +37,9 @@ import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -75,8 +77,23 @@ public class BapeHackClient implements ClientModInitializer {
     private static BlockPos dripTrap = null;
     private static int dripStage = 0;
     private static int dripTimer = 0;
-    // odstep miedzy krokami w tickach (2 = wolniej, 1 = szybciej)
-    private static final int DRIP_DELAY = 2;
+    // opoznienie miedzy krokami (ticki), osobne dla kazdego serwera
+    public static int dripDelayDefault = 2;
+    public static final Map<String, Integer> dripDelays = new HashMap<>();
+
+    public static String serverKey() {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc.getCurrentServerEntry() != null) return mc.getCurrentServerEntry().address.toLowerCase();
+        return "singleplayer";
+    }
+
+    public static int getDripDelay() {
+        return dripDelays.getOrDefault(serverKey(), dripDelayDefault);
+    }
+
+    public static void setDripDelay(int v) {
+        dripDelays.put(serverKey(), Math.max(1, Math.min(20, v)));
+    }
     private static BlockPos dripLast = null;
     private static BlockHitResult dripHit = null;
 
@@ -230,7 +247,7 @@ public class BapeHackClient implements ClientModInitializer {
                 client.interactionManager.interactBlock(player, Hand.MAIN_HAND, dripHit);
                 player.swingHand(Hand.MAIN_HAND);
                 dripStage = 1;
-                dripTimer = DRIP_DELAY;
+                dripTimer = getDripDelay();
             }
             case 1 -> {
                 Vec3d eye = player.getEyePos();
@@ -242,12 +259,12 @@ public class BapeHackClient implements ClientModInitializer {
                 sendLook(player, yaw, pitch);
                 client.interactionManager.interactBlock(player, Hand.MAIN_HAND, onTrap); // otworz
                 dripStage = 2;
-                dripTimer = DRIP_DELAY;
+                dripTimer = getDripDelay();
             }
             case 2 -> {
                 client.interactionManager.interactBlock(player, Hand.MAIN_HAND, onTrap); // zamknij
                 dripStage = 3;
-                dripTimer = DRIP_DELAY;
+                dripTimer = getDripDelay();
             }
             default -> {
                 sendLook(player, player.getYaw(), player.getPitch()); // wroc glowa
@@ -390,6 +407,10 @@ public class BapeHackClient implements ClientModInitializer {
         p.setProperty("nameReplace", nameReplace);
         p.setProperty("swingThroughEnabled", String.valueOf(swingThroughEnabled));
         p.setProperty("autoDripstoneEnabled", String.valueOf(autoDripstoneEnabled));
+        p.setProperty("dripDelayDefault", String.valueOf(dripDelayDefault));
+        for (Map.Entry<String, Integer> e : dripDelays.entrySet()) {
+            p.setProperty("dripDelay." + e.getKey(), String.valueOf(e.getValue()));
+        }
         for (int i = 0; i < binds.length; i++) {
             p.setProperty("bind" + i, String.valueOf(binds[i]));
         }
@@ -420,6 +441,19 @@ public class BapeHackClient implements ClientModInitializer {
         nameReplace = p.getProperty("nameReplace", "");
         swingThroughEnabled = Boolean.parseBoolean(p.getProperty("swingThroughEnabled", "false").trim());
         autoDripstoneEnabled = Boolean.parseBoolean(p.getProperty("autoDripstoneEnabled", "false").trim());
+        try {
+            dripDelayDefault = Math.max(1, Math.min(20, Integer.parseInt(p.getProperty("dripDelayDefault", "2").trim())));
+        } catch (NumberFormatException ignored) {
+        }
+        for (String key : p.stringPropertyNames()) {
+            if (key.startsWith("dripDelay.")) {
+                try {
+                    dripDelays.put(key.substring("dripDelay.".length()),
+                            Math.max(1, Math.min(20, Integer.parseInt(p.getProperty(key).trim()))));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
         for (int i = 0; i < binds.length; i++) {
             try {
                 binds[i] = Integer.parseInt(p.getProperty("bind" + i, "-1").trim());
