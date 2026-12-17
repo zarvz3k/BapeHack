@@ -9,15 +9,25 @@ import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
+import net.minecraft.block.TrapdoorBlock;
+import net.minecraft.block.enums.BlockHalf;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.entity.decoration.ItemFrameEntity;
 import net.minecraft.entity.decoration.painting.PaintingEntity;
+import net.minecraft.item.Items;
 import net.minecraft.registry.tag.ItemTags;
 import net.minecraft.util.ActionResult;
+import net.minecraft.util.Hand;
 import net.minecraft.util.Util;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.util.hit.HitResult;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.Vec3d;
 import org.lwjgl.glfw.GLFW;
 
 import java.io.IOException;
@@ -33,10 +43,10 @@ import java.util.regex.Pattern;
 
 public class BapeHackClient implements ClientModInitializer {
 
-    // moduly: 0 HideEntity, 1 AntyItemFrame, 2 NameProtect, 3 SwingThrough
-    public static final String[] MODULE_NAMES = {"HideEntity", "AntyItemFrame", "NameProtect", "SwingThrough"};
-    public static final int[] binds = {-1, -1, -1, -1};   // kod klawisza GLFW, -1 = brak
-    private static final boolean[] prevDown = new boolean[4];
+    // moduly: 0 HideEntity, 1 AntyItemFrame, 2 NameProtect, 3 SwingThrough, 4 AutoDripstone
+    public static final String[] MODULE_NAMES = {"HideEntity", "AntyItemFrame", "NameProtect", "SwingThrough", "AutoDripstone"};
+    public static final int[] binds = {-1, -1, -1, -1, -1};   // kod klawisza GLFW, -1 = brak
+    private static final boolean[] prevDown = new boolean[5];
 
     // modul HideEntity
     public static boolean hideEntityEnabled = false;
@@ -58,6 +68,10 @@ public class BapeHackClient implements ClientModInitializer {
     // modul SwingThrough
     public static boolean swingThroughEnabled = false;
     public static boolean swingScan = false;
+
+    // modul AutoDripstone
+    public static boolean autoDripstoneEnabled = false;
+    private static int dripStep = 0; // 0 postaw, 1 otworz, 2 zamknij
 
     // powiadomienie nad sercami: 0.5 s pelne + 0.5 s fade out
     private static final long NOTICE_HOLD_MS = 500;
@@ -106,6 +120,8 @@ public class BapeHackClient implements ClientModInitializer {
                 }
                 prevDown[i] = down;
             }
+
+            autoDripstoneTick(client);
         });
 
         HudRenderCallback.EVENT.register((ctx, tickCounter) -> renderNotice(ctx));
@@ -131,6 +147,66 @@ public class BapeHackClient implements ClientModInitializer {
         });
     }
 
+    // ---------------- AutoDripstone ----------------
+
+    private static void autoDripstoneTick(MinecraftClient client) {
+        if (!autoDripstoneEnabled) {
+            dripStep = 0;
+            return;
+        }
+        ClientPlayerEntity player = client.player;
+        if (player == null || client.world == null || client.interactionManager == null
+                || client.currentScreen != null || player.isSneaking()) {
+            dripStep = 0;
+            return;
+        }
+        if (!player.getMainHandStack().isOf(Items.POINTED_DRIPSTONE)) {
+            dripStep = 0;
+            return;
+        }
+        if (!(client.crosshairTarget instanceof BlockHitResult target)
+                || target.getType() != HitResult.Type.BLOCK) {
+            dripStep = 0;
+            return;
+        }
+
+        BlockPos trap = target.getBlockPos();
+        BlockState state = client.world.getBlockState(trap);
+        if (!(state.getBlock() instanceof TrapdoorBlock) || state.get(TrapdoorBlock.HALF) != BlockHalf.BOTTOM) {
+            dripStep = 0;
+            return;
+        }
+
+        BlockPos below = trap.down();
+        BlockHitResult underFace = new BlockHitResult(
+                new Vec3d(trap.getX() + 0.5, trap.getY(), trap.getZ() + 0.5),
+                Direction.DOWN, trap, false);
+        BlockHitResult onTrap = new BlockHitResult(
+                new Vec3d(trap.getX() + 0.5, trap.getY() + 0.5, trap.getZ() + 0.5),
+                Direction.UP, trap, false);
+
+        switch (dripStep) {
+            case 0 -> {
+                // postaw dripstone pod trapdoorem (tylko jesli tam jest wolne miejsce)
+                if (client.world.getBlockState(below).isReplaceable()) {
+                    client.interactionManager.interactBlock(player, Hand.MAIN_HAND, underFace);
+                    player.swingHand(Hand.MAIN_HAND);
+                }
+                dripStep = 1;
+            }
+            case 1 -> {
+                client.interactionManager.interactBlock(player, Hand.MAIN_HAND, onTrap); // otworz
+                player.swingHand(Hand.MAIN_HAND);
+                dripStep = 2;
+            }
+            default -> {
+                client.interactionManager.interactBlock(player, Hand.MAIN_HAND, onTrap); // zamknij
+                player.swingHand(Hand.MAIN_HAND);
+                dripStep = 0;
+            }
+        }
+    }
+
     // ---------------- moduly ----------------
 
     public static boolean isEnabled(int id) {
@@ -138,7 +214,8 @@ public class BapeHackClient implements ClientModInitializer {
             case 0 -> hideEntityEnabled;
             case 1 -> antyItemFrameEnabled;
             case 2 -> nameProtectEnabled;
-            default -> swingThroughEnabled;
+            case 3 -> swingThroughEnabled;
+            default -> autoDripstoneEnabled;
         };
     }
 
@@ -148,7 +225,8 @@ public class BapeHackClient implements ClientModInitializer {
             case 0 -> hideEntityEnabled = now;
             case 1 -> antyItemFrameEnabled = now;
             case 2 -> nameProtectEnabled = now;
-            default -> swingThroughEnabled = now;
+            case 3 -> swingThroughEnabled = now;
+            default -> autoDripstoneEnabled = now;
         }
         notices.add(new Notice(MODULE_NAMES[id], now, Util.getMeasuringTimeMs()));
         if (notices.size() > 8) notices.remove(0);
@@ -260,6 +338,7 @@ public class BapeHackClient implements ClientModInitializer {
         p.setProperty("nameHide", nameHide);
         p.setProperty("nameReplace", nameReplace);
         p.setProperty("swingThroughEnabled", String.valueOf(swingThroughEnabled));
+        p.setProperty("autoDripstoneEnabled", String.valueOf(autoDripstoneEnabled));
         for (int i = 0; i < binds.length; i++) {
             p.setProperty("bind" + i, String.valueOf(binds[i]));
         }
@@ -289,6 +368,7 @@ public class BapeHackClient implements ClientModInitializer {
         nameHide = p.getProperty("nameHide", "");
         nameReplace = p.getProperty("nameReplace", "");
         swingThroughEnabled = Boolean.parseBoolean(p.getProperty("swingThroughEnabled", "false").trim());
+        autoDripstoneEnabled = Boolean.parseBoolean(p.getProperty("autoDripstoneEnabled", "false").trim());
         for (int i = 0; i < binds.length; i++) {
             try {
                 binds[i] = Integer.parseInt(p.getProperty("bind" + i, "-1").trim());
