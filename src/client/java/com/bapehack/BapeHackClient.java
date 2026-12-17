@@ -26,6 +26,7 @@ import net.minecraft.util.ActionResult;
 import net.minecraft.util.Hand;
 import net.minecraft.util.Util;
 import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
@@ -75,6 +76,9 @@ public class BapeHackClient implements ClientModInitializer {
     private static BlockPos dripTrap = null;
     private static int dripStage = 0;
     private static int dripTimer = 0;
+    // odstep miedzy krokami w tickach (2 = wolniej, 1 = szybciej)
+    private static final int DRIP_DELAY = 2;
+    private static BlockPos dripLast = null;
 
     // powiadomienie nad sercami: 0.5 s pelne + 0.5 s fade out
     private static final long NOTICE_HOLD_MS = 500;
@@ -148,25 +152,6 @@ public class BapeHackClient implements ClientModInitializer {
             }
             return ActionResult.PASS;
         });
-
-        // AutoDripstone: po postawieniu dripstone'a pod dolnym trapdoorem uruchom sekwencje
-        UseBlockCallback.EVENT.register((player, world, hand, hit) -> {
-            if (!autoDripstoneEnabled || !world.isClient() || hand != Hand.MAIN_HAND) return ActionResult.PASS;
-            if (!player.getMainHandStack().isOf(Items.POINTED_DRIPSTONE)) return ActionResult.PASS;
-
-            BlockPos placed = world.getBlockState(hit.getBlockPos()).isReplaceable()
-                    ? hit.getBlockPos()
-                    : hit.getBlockPos().offset(hit.getSide());
-            BlockPos trap = placed.up();
-            BlockState st = world.getBlockState(trap);
-            if (st.getBlock() instanceof TrapdoorBlock && !st.isOf(Blocks.IRON_TRAPDOOR)
-                    && st.get(TrapdoorBlock.HALF) == BlockHalf.BOTTOM) {
-                dripTrap = trap;
-                dripStage = 1;
-                dripTimer = 1;
-            }
-            return ActionResult.PASS;
-        });
     }
 
     // ---------------- AutoDripstone ----------------
@@ -177,12 +162,50 @@ public class BapeHackClient implements ClientModInitializer {
     }
 
     private static void autoDripstoneTick(MinecraftClient client) {
-        if (dripTrap == null) return;
         ClientPlayerEntity player = client.player;
+
+        // --- wykrywanie: czy celujesz w miejsce pod dolnym trapdoorem ---
+        if (dripTrap == null) {
+            if (!autoDripstoneEnabled || player == null || client.world == null
+                    || client.currentScreen != null || player.isSneaking()
+                    || !player.getMainHandStack().isOf(Items.POINTED_DRIPSTONE)
+                    || !(client.crosshairTarget instanceof BlockHitResult hit)
+                    || hit.getType() != HitResult.Type.BLOCK) {
+                dripLast = null;
+                return;
+            }
+
+            BlockPos hitPos = hit.getBlockPos();
+            BlockState hitState = client.world.getBlockState(hitPos);
+            BlockPos trap;
+            if (hitState.getBlock() instanceof TrapdoorBlock) {
+                trap = hitPos; // celujesz bezposrednio w trapdoor
+            } else {
+                BlockPos placed = hitState.isReplaceable() ? hitPos : hitPos.offset(hit.getSide());
+                trap = placed.up(); // trapdoor nad miejscem dripstone'a
+            }
+
+            BlockState ts = client.world.getBlockState(trap);
+            boolean valid = ts.getBlock() instanceof TrapdoorBlock
+                    && !ts.isOf(Blocks.IRON_TRAPDOOR)
+                    && ts.get(TrapdoorBlock.HALF) == BlockHalf.BOTTOM;
+            if (!valid) {
+                dripLast = null;
+                return;
+            }
+            if (trap.equals(dripLast)) return; // juz odpalone dla tego miejsca
+
+            dripTrap = trap;
+            dripLast = trap;
+            dripStage = 1;
+            dripTimer = DRIP_DELAY;
+            return;
+        }
+
+        // --- wykonywanie sekwencji ---
         if (!autoDripstoneEnabled || player == null || client.world == null
                 || client.interactionManager == null || client.currentScreen != null
                 || player.isSneaking()) {
-            // jesli glowa byla obrocona, przywroc prawdziwy obrot
             if (player != null && dripStage >= 3) sendLook(player, player.getYaw(), player.getPitch());
             dripTrap = null;
             dripStage = 0;
@@ -196,7 +219,6 @@ public class BapeHackClient implements ClientModInitializer {
 
         switch (dripStage) {
             case 1 -> {
-                // obroc glowe (tylko pakiet) w strone trapdoora i otworz
                 Vec3d eye = player.getEyePos();
                 double dx = dripTrap.getX() + 0.5 - eye.x;
                 double dy = dripTrap.getY() + 0.5 - eye.y;
@@ -204,17 +226,17 @@ public class BapeHackClient implements ClientModInitializer {
                 float yaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
                 float pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)));
                 sendLook(player, yaw, pitch);
-                client.interactionManager.interactBlock(player, Hand.MAIN_HAND, onTrap);
+                client.interactionManager.interactBlock(player, Hand.MAIN_HAND, onTrap); // otworz
                 dripStage = 2;
-                dripTimer = 1;
+                dripTimer = DRIP_DELAY;
             }
             case 2 -> {
                 client.interactionManager.interactBlock(player, Hand.MAIN_HAND, onTrap); // zamknij
                 dripStage = 3;
-                dripTimer = 1;
+                dripTimer = DRIP_DELAY;
             }
             default -> {
-                sendLook(player, player.getYaw(), player.getPitch()); // wroc glowa tam, gdzie patrzysz
+                sendLook(player, player.getYaw(), player.getPitch()); // wroc glowa
                 dripTrap = null;
                 dripStage = 0;
             }
@@ -391,4 +413,4 @@ public class BapeHackClient implements ClientModInitializer {
             }
         }
     }
-}
+}   
