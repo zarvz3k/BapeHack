@@ -10,7 +10,7 @@ import org.lwjgl.glfw.GLFW;
 public class BapeHackScreen extends Screen {
 
     private static final int PW = 320;
-    private static final int PH = 180;
+    private static final int PH = 190;
     private static final int TOP = 10;
     private static final long ANIM_MS = 300;
 
@@ -24,7 +24,7 @@ public class BapeHackScreen extends Screen {
 
     private static final int CH = 30;
 
-    // 0 = glowna, 1 = HideEntity, 2 = NameProtect, 3 = AutoDripstone
+    // 0 = glowna, 1 = HideEntity, 2 = NameProtect, 3 = AutoDripstone, 4 = AntyKostka
     private int page = 0;
     private int bindingId = -1;
     private boolean closing = false;
@@ -34,6 +34,7 @@ public class BapeHackScreen extends Screen {
     private TextFieldWidget hideField;
     private TextFieldWidget replaceField;
     private TextFieldWidget dripField;
+    private TextFieldWidget minField;
 
     public BapeHackScreen() {
         super(Text.literal("BapeHack"));
@@ -49,8 +50,12 @@ public class BapeHackScreen extends Screen {
 
     private int modX(int id) { return cardX(id % 2); }
     private int modY(int id) { return cardY(id / 2); }
-    private static boolean hasSettings(int id) { return id == 0 || id == 2 || id == 4; }
-    private static int settingsPage(int id) { return id == 0 ? 1 : (id == 2 ? 2 : 3); }
+
+    // ustawienia maja: HideEntity (0), NameProtect (2), AutoDripstone (4), AntyKostka (5)
+    private static boolean hasSettings(int id) { return id == 0 || id == 2 || id == 4 || id == 5; }
+    private static int settingsPage(int id) {
+        return switch (id) { case 0 -> 1; case 2 -> 2; case 4 -> 3; default -> 4; };
+    }
 
     private static boolean in(double mx, double my, int x, int y, int w, int h) {
         return mx >= x && mx < x + w && my >= y && my < y + h;
@@ -103,6 +108,19 @@ public class BapeHackScreen extends Screen {
         });
         this.addDrawableChild(dripField);
 
+        minField = new TextFieldWidget(this.textRenderer, fx, 0, 60, 18, Text.literal("min"));
+        minField.setMaxLength(1);
+        minField.setTextPredicate(s -> s.matches("[0-9]?"));
+        minField.setText(String.valueOf(BapeHackClient.antyKostkaMin));
+        minField.setChangedListener(s -> {
+            if (s.isEmpty()) return;
+            try {
+                BapeHackClient.antyKostkaMin = Math.max(2, Math.min(9, Integer.parseInt(s)));
+            } catch (NumberFormatException ignored) {
+            }
+        });
+        this.addDrawableChild(minField);
+
         updateFields();
     }
 
@@ -124,6 +142,11 @@ public class BapeHackScreen extends Screen {
         if (!dripVis) {
             dripField.setFocused(false);
         }
+
+        boolean minVis = page == 4 && !closing;
+        minField.visible = minVis;
+        minField.active = minVis;
+        if (!minVis) minField.setFocused(false);
     }
 
     private void updateAnim() {
@@ -147,6 +170,7 @@ public class BapeHackScreen extends Screen {
         hideField.setY(py() + 46);
         replaceField.setY(py() + 84);
         dripField.setY(py() + 62);
+        minField.setY(py() + 92);
         super.render(c, mx, my, delta);
     }
 
@@ -195,12 +219,16 @@ public class BapeHackScreen extends Screen {
             header(c, mx, my, "NameProtect");
             c.drawText(this.textRenderer, "Ukryj nick", x + 10, y + 34, TEXT_DIM, false);
             c.drawText(this.textRenderer, "Zamień nick", x + 10, y + 72, TEXT_DIM, false);
-        } else {
+        } else if (page == 3) {
             header(c, mx, my, "AutoDripstone");
             c.drawText(this.textRenderer, "Opóźnienie (ticki), 1-20", x + 10, y + 34, TEXT_DIM, false);
             c.drawText(this.textRenderer, "Serwer: " + BapeHackClient.serverKey(), x + 10, y + 90, TEXT_DIM, false);
             c.drawText(this.textRenderer, "Wartość zapisuje się osobno dla każdego serwera.",
                     x + 10, y + 104, TEXT_DIM, false);
+        } else {
+            header(c, mx, my, "AntyKostka");
+            row(c, mx, my, 0, "Działanie w ekwipunku", BapeHackClient.antyKostkaInv);
+            c.drawText(this.textRenderer, "Min. zmian slotów, żeby cofnąć (2-9)", x + 10, y + 80, TEXT_DIM, false);
         }
     }
 
@@ -236,6 +264,7 @@ public class BapeHackScreen extends Screen {
                     bindingId = -1;
                     page = settingsPage(id);
                     if (page == 3) dripField.setText(String.valueOf(BapeHackClient.getDripDelay()));
+                    if (page == 4) minField.setText(String.valueOf(BapeHackClient.antyKostkaMin));
                     updateFields();
                 }
                 return true;
@@ -264,6 +293,11 @@ public class BapeHackScreen extends Screen {
                     BapeHackClient.hideBanners = !BapeHackClient.hideBanners;
                     return true;
                 }
+            }
+            if (page == 4 && button == 0
+                    && in(mx, my, cardX(0), cardY(0), cardW(true), CH)) {
+                BapeHackClient.antyKostkaInv = !BapeHackClient.antyKostkaInv;
+                return true;
             }
         }
         return super.mouseClicked(mx, my, button);
