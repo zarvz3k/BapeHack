@@ -56,6 +56,7 @@ public class BapeHackScreen extends Screen {
         IntSupplier gc; IntConsumer sc; boolean alpha;
         Supplier<String> gs; Consumer<String> ss; int maxLen;
         float anim, hov; // animacje przelacznika / hovera
+        float pos; // pozycja podswietlenia w wyborze (0 = lewa, 1 = prawa)
         int dec = 1; String suf = ""; // format wartosci suwaka
         String[] opts; IntSupplier gi; IntConsumer si; boolean open; float expand; // wybor (type 4)
 
@@ -72,7 +73,7 @@ public class BapeHackScreen extends Screen {
             Setting x = slider(l, min, max, 1f, g, s); x.dec = 0; x.suf = "%"; return x;
         }
         static Setting choice(String l, String[] opts, IntSupplier g, IntConsumer s) {
-            Setting x = new Setting(); x.type = 4; x.label = l; x.opts = opts; x.gi = g; x.si = s; return x;
+            Setting x = new Setting(); x.type = 4; x.label = l; x.opts = opts; x.gi = g; x.si = s; x.pos = g.getAsInt(); return x;
         }
         static Setting text(String l, int maxLen, Supplier<String> g, Consumer<String> s) {
             Setting x = new Setting(); x.type = 3; x.label = l; x.maxLen = maxLen; x.gs = g; x.ss = s; return x;
@@ -166,6 +167,11 @@ public class BapeHackScreen extends Screen {
         az.add(Setting.percent("Wymagany bonus", 0, 60,
                 () -> (float) BapeHackClient.zmiankaPercent,
                 v -> BapeHackClient.zmiankaPercent = Math.max(0, Math.min(60, Math.round(v)))));
+        Setting rate = Setting.slider("Zużycie/s", 1, 20, 1,
+                () -> (float) BapeHackClient.zmiankaRate,
+                v -> BapeHackClient.zmiankaRate = Math.max(1, Math.min(20, Math.round(v))));
+        rate.dec = 0;
+        az.add(rate);
     }
 
     // =====================================================================
@@ -745,21 +751,25 @@ public class BapeHackScreen extends Screen {
                         box(c, x, by, w, 16, 6f, 0x1CFFFFFF, ae);
                         outline(c, x, by, w, 16, 6f, 0x30FFFFFF, ae);
 
-                        // podswietlenie polowy: wybrana w kolorze akcentu, najechana delikatnie
+                        s.pos = approach(s.pos, sel, dtCur * 8f);
+                        float slideT = sm(s.pos);
+
+                        // najechana, niewybrana polowa
                         for (int k = 0; k < 2; k++) {
-                            float tx = k == 0 ? x + 1.5f : x + half + 0.75f;
-                            float tw2 = half - 2.25f;
-                            boolean on = k == sel;
                             boolean hvk = k == 0 ? hovL : hovR;
 
-                            if (on) {
-                                box(c, tx - 1.5f, by - 0.5f, tw2 + 3f, 17f, 7f, (0x1C << 24) | ac, ae);
-                                box(c, tx, by + 1.5f, tw2, 13f, 4.5f, (0x6A << 24) | ac, ae);
-                                outline(c, tx, by + 1.5f, tw2, 13f, 4.5f, (0xDC << 24) | ac, ae);
-                            } else if (hvk) {
-                                box(c, tx, by + 1.5f, tw2, 13f, 4.5f, 0x22FFFFFF, ae);
+                            if (k != sel && hvk) {
+                                float hx = k == 0 ? x + 1.5f : x + half + 0.75f;
+                                box(c, hx, by + 1.5f, half - 2.25f, 13f, 4.5f, 0x22FFFFFF, ae);
                             }
                         }
+
+                        // wybrane podswietlenie przesuwa sie plynnie w bok
+                        float ow = half - 2.25f;
+                        float ox = (x + 1.5f) + ((x + half + 0.75f) - (x + 1.5f)) * slideT;
+                        box(c, ox - 1.5f, by - 0.5f, ow + 3f, 17f, 7f, (0x1C << 24) | ac, ae);
+                        box(c, ox, by + 1.5f, ow, 13f, 4.5f, (0x6A << 24) | ac, ae);
+                        outline(c, ox, by + 1.5f, ow, 13f, 4.5f, (0xDC << 24) | ac, ae);
 
                         // linia po srodku
                         vline(c, x + half - 0.4f, by + 4f, 8f, 0x44FFFFFF, ae);
@@ -768,8 +778,9 @@ public class BapeHackScreen extends Screen {
                         for (int k = 0; k < 2; k++) {
                             String o = s.opts[k];
                             float cx0 = k == 0 ? x : x + half;
+                            float near = Math.max(0f, 1f - Math.abs(slideT - k));
                             txt(c, o, cx0 + (half - tw(o)) / 2f, by + 3.5f,
-                                    k == sel ? 0xFFFFFF : TEXT, ae);
+                                    mix(0xFF000000 | TEXT, 0xFFFFFFFF, near), ae);
                         }
 
                         // klikalne obie polowy
