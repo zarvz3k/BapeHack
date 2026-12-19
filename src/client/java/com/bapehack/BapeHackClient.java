@@ -1,11 +1,12 @@
-
 package com.bapehack;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.event.player.UseEntityCallback;
@@ -17,6 +18,7 @@ import net.minecraft.block.TrapdoorBlock;
 import net.minecraft.block.enums.BlockHalf;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.screen.ingame.HandledScreen;
 import net.minecraft.client.gui.screen.ingame.InventoryScreen;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.render.RenderLayer;
@@ -24,6 +26,8 @@ import net.minecraft.client.render.VertexConsumer;
 import net.minecraft.client.render.VertexConsumerProvider;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.client.util.math.MatrixStack;
+import net.minecraft.component.DataComponentTypes;
+import net.minecraft.component.type.LoreComponent;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.decoration.ItemFrameEntity;
@@ -37,6 +41,7 @@ import net.minecraft.screen.PlayerScreenHandler;
 import net.minecraft.screen.ScreenHandler;
 import net.minecraft.screen.slot.Slot;
 import net.minecraft.screen.slot.SlotActionType;
+import net.minecraft.text.Text;
 import net.minecraft.util.ActionResult;
 import net.minecraft.util.Hand;
 import net.minecraft.util.Util;
@@ -51,6 +56,7 @@ import org.lwjgl.glfw.GLFW;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -58,6 +64,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
@@ -66,15 +73,15 @@ import java.util.regex.Pattern;
 
 public class BapeHackClient implements ClientModInitializer {
 
-    // moduly: 0 HideEntity, 1 AntySteal, 2 NameProtect, 3 SwingThrough, 4 AutoDripstone, 5 AntyKostka, 6 PearlTracker, 7 ArmorHover, 8 ClickGui
+    // moduly: 0 HideEntity, 1 AntySteal, 2 NameProtect, 3 SwingThrough, 4 AutoDripstone, 5 AntyKostka, 6 PearlTracker, 7 ArmorHover, 8 ClickGui, 9 AutoZmianka
     public static final String[] MODULE_NAMES = {
             "HideEntity", "AntySteal", "NameProtect", "SwingThrough",
-            "AutoDripstone", "AntyKostka", "PearlTracker", "ArmorHover", "ClickGui"
+            "AutoDripstone", "AntyKostka", "PearlTracker", "ArmorHover", "ClickGui", "AutoZmianka"
     };
     public static final int[] binds = {
-            -1, -1, -1, -1, -1, -1, -1, -1, GLFW.GLFW_KEY_RIGHT_CONTROL
+            -1, -1, -1, -1, -1, -1, -1, -1, GLFW.GLFW_KEY_RIGHT_CONTROL, -1
     }; // kod klawisza GLFW, -1 = brak
-    private static final boolean[] prevDown = new boolean[9];
+    private static final boolean[] prevDown = new boolean[10];
     private static boolean prevMenuDown = false;
 
     // modul HideEntity
@@ -123,6 +130,35 @@ public class BapeHackClient implements ClientModInitializer {
 
     // modul ClickGui
     public static int guiColor = 0xFF00EAFF;     // kolor akcentu menu
+
+    // modul AutoZmianka
+    public static boolean autoZmiankaEnabled = false;
+    public static int zmiankaMode = 0;           // 0 = Opis, 1 = Chat
+    public static int zmiankaPercent = 0;        // 0-60
+
+    private enum ZmState { IDLE, READY, WAIT, DONE }
+
+    private static final long ZM_TIMEOUT_MS = 2500;
+
+    // "Dodatkowe obrazenia 15%", "... -30%", "... +5,5%" (znak minus rowniez unicode)
+    private static final Pattern ZM_BONUS = Pattern.compile(
+            "dodatkowe\\s+obra[\\u017cz]enia\\s*:?\\s*([+\\-\\u2212\\u2013]?)\\s*(\\d+(?:[.,]\\d+)?)\\s*%");
+
+    private static ZmState zmState = ZmState.IDLE;
+    private static int zmSlotId = -1;
+    private static long zmSince = 0;
+    private static ItemStack zmClickedRef = null;
+    private static int zmChatSerial = 0;
+    private static int zmSentSerial = 0;
+    private static double zmChatValue = Double.NaN;
+
+    // cache parsowania: lore czytamy tylko raz na kazdy nowy obiekt ItemStack
+    private static ItemStack zmParsedRef = null;
+    private static boolean zmParsedTarget = false;
+    private static double zmParsedValue = Double.NaN;
+
+    private static Field zmFocusedField = null;
+    private static boolean zmFocusedFailed = false;
 
     private static final class Trail {
         final List<Vec3d> pts = new ArrayList<>();
@@ -191,6 +227,22 @@ public class BapeHackClient implements ClientModInitializer {
             autoDripstoneTick(client);
             antyKostkaTick(client);
             pearlTick(client);
+            autoZmiankaTick(client);
+        });
+
+        // AutoZmianka: dodatkowe wywolanie po kazdej klatce ekranu kontenera,
+        // zeby reakcja na odpowiedz serwera nie czekala na kolejny tick
+        ScreenEvents.AFTER_INIT.register((client, screen, w, h) -> {
+            if (screen instanceof HandledScreen<?>) {
+                ScreenEvents.afterRender(screen).register(
+                        (s, ctx, mx, my, d) -> autoZmiankaTick(client)
+                );
+            }
+        });
+
+        // AutoZmianka: tryb Chat (tylko wiadomosci systemowe)
+        ClientReceiveMessageEvents.GAME.register((msg, overlay) -> {
+            if (!overlay) autoZmiankaChat(msg);
         });
 
         HudRenderCallback.EVENT.register((ctx, tickCounter) -> renderNotice(ctx));
@@ -232,6 +284,222 @@ public class BapeHackClient implements ClientModInitializer {
 
             return ActionResult.PASS;
         });
+    }
+
+    // ---------------- AutoZmianka ----------------
+
+    /** Zwraca wartosc procentowa (ze znakiem) albo NaN, gdy w tekscie nie ma dodatkowych obrazen. */
+    private static double zmParseBonus(String lower) {
+        if (lower.indexOf('%') < 0) return Double.NaN;
+
+        Matcher m = ZM_BONUS.matcher(lower);
+        if (!m.find()) return Double.NaN;
+
+        try {
+            double v = Double.parseDouble(m.group(2).replace(',', '.'));
+            return m.group(1).isEmpty() || m.group(1).equals("+") ? v : -v;
+        } catch (NumberFormatException e) {
+            return Double.NaN;
+        }
+    }
+
+    /** Wartosci ujemne nigdy nie spelniaja progu. */
+    private static boolean zmSatisfied(double v, double req) {
+        return !Double.isNaN(v) && v >= 0 && v >= req;
+    }
+
+    /** Sprawdza, czy stack to zmianka, i (raz na stack) czyta z lore wylacznie dodatkowe obrazenia. */
+    private static boolean zmInspect(ItemStack st) {
+        if (st.isEmpty()) return false;
+        if (st == zmParsedRef) return zmParsedTarget;
+
+        zmParsedRef = st;
+        zmParsedTarget = false;
+        zmParsedValue = Double.NaN;
+
+        if (st.getName().getString().toLowerCase(Locale.ROOT).contains("zaczaruj przedmiot")) {
+            zmParsedTarget = true;
+        }
+
+        LoreComponent lore = st.get(DataComponentTypes.LORE);
+
+        if (lore != null) {
+            for (Text line : lore.lines()) {
+                String l = line.getString().toLowerCase(Locale.ROOT);
+
+                if (l.contains("kliknij aby zaczarowa")) zmParsedTarget = true;
+
+                if (Double.isNaN(zmParsedValue)) zmParsedValue = zmParseBonus(l);
+            }
+        }
+
+        return zmParsedTarget;
+    }
+
+    /** Wywolywane dla wiadomosci systemowych (ClientReceiveMessageEvents.GAME). */
+    private static void autoZmiankaChat(Text msg) {
+        if (zmState != ZmState.WAIT || zmiankaMode != 1) return;
+
+        double v = zmParseBonus(msg.getString().toLowerCase(Locale.ROOT));
+        if (Double.isNaN(v)) return;
+
+        zmChatValue = v;
+        zmChatSerial++;
+    }
+
+    private static Slot zmFocused(HandledScreen<?> hs) {
+        if (zmFocusedFailed) return null;
+
+        try {
+            if (zmFocusedField == null) {
+                String name = FabricLoader.getInstance().getMappingResolver().mapFieldName(
+                        "named",
+                        "net.minecraft.client.gui.screen.ingame.HandledScreen",
+                        "focusedSlot",
+                        "Lnet/minecraft/screen/slot/Slot;"
+                );
+
+                Field f = HandledScreen.class.getDeclaredField(name);
+                f.setAccessible(true);
+                zmFocusedField = f;
+            }
+
+            return (Slot) zmFocusedField.get(hs);
+        } catch (Throwable t) {
+            zmFocusedFailed = true;
+            return null;
+        }
+    }
+
+    private static void zmReset() {
+        zmState = ZmState.IDLE;
+        zmSlotId = -1;
+        zmClickedRef = null;
+        zmChatValue = Double.NaN;
+    }
+
+    private static String zmTrim(double v) {
+        return v == Math.rint(v) ? String.valueOf((long) v) : String.format(Locale.ROOT, "%.1f", v);
+    }
+
+    private static void zmFinish(ClientPlayerEntity p, double v) {
+        zmState = ZmState.DONE;
+        p.sendMessage(Text.literal("§b[AutoZmianka] §fOsiagnieto §a" + zmTrim(v) + "%"), true);
+    }
+
+    private static void zmTimeout(ClientPlayerEntity p) {
+        zmState = ZmState.DONE;
+        p.sendMessage(Text.literal("§b[AutoZmianka] §cBrak odpowiedzi serwera - zatrzymano"), true);
+    }
+
+    /**
+     * Maszyna stanow bez sztucznych opoznien: kolejny klik idzie dopiero, gdy serwer odesle nowy stan
+     * przedmiotu (tryb Opis) albo wiadomosc na czacie (tryb Chat). Po osiagnieciu progu nie wychodzi
+     * juz zaden klik.
+     */
+    private static void autoZmiankaTick(MinecraftClient mc) {
+        ClientPlayerEntity p = mc.player;
+
+        if (!autoZmiankaEnabled || p == null || mc.interactionManager == null
+                || !(mc.currentScreen instanceof HandledScreen<?> hs)) {
+            if (zmState != ZmState.IDLE) zmReset();
+            return;
+        }
+
+        ScreenHandler h = hs.getScreenHandler();
+
+        if (h != p.currentScreenHandler) {
+            zmReset();
+            return;
+        }
+
+        Slot f = zmFocused(hs);
+        long now = Util.getMeasuringTimeMs();
+        double req = zmiankaPercent;
+
+        if (zmState == ZmState.IDLE) {
+            // kursor na zmiance -> start automatyczny (bez dodatkowego klawisza)
+            if (f == null || !zmInspect(f.getStack())) return;
+
+            zmSlotId = f.id;
+
+            // jezeli lore pokazuje juz wymagany wynik, nie klikamy ani razu
+            if (zmSatisfied(zmParsedValue, req)) {
+                zmFinish(p, zmParsedValue);
+                return;
+            }
+
+            zmState = ZmState.READY;
+            zmSince = now;
+        } else if (f == null || f.id != zmSlotId) {
+            // kursor zjechal z przedmiotu -> bezpieczne zakonczenie
+            zmReset();
+            return;
+        }
+
+        if (zmState == ZmState.DONE) return;
+
+        if (zmState == ZmState.WAIT) {
+            boolean got = false;
+
+            if (zmiankaMode == 1) {
+                if (zmChatSerial != zmSentSerial) {
+                    if (zmSatisfied(zmChatValue, req)) {
+                        zmFinish(p, zmChatValue);
+                        return;
+                    }
+
+                    got = true;
+                }
+            } else {
+                // serwer podmienia ItemStack w slocie -> nowy obiekt = nowy wynik
+                ItemStack st = f.getStack();
+
+                if (!st.isEmpty() && st != zmClickedRef) {
+                    if (!zmInspect(st)) {
+                        zmReset();
+                        return;
+                    }
+
+                    if (zmSatisfied(zmParsedValue, req)) {
+                        zmFinish(p, zmParsedValue);
+                        return;
+                    }
+
+                    got = true;
+                }
+            }
+
+            if (!got) {
+                if (now - zmSince > ZM_TIMEOUT_MS) zmTimeout(p);
+                return;
+            }
+
+            zmState = ZmState.READY;
+            zmSince = now;
+        }
+
+        // READY: klik dopiero gdy slot jest przywrocony przez serwer, a kursor pusty
+        ItemStack st = f.getStack();
+
+        if (st.isEmpty() || !h.getCursorStack().isEmpty()) {
+            if (now - zmSince > ZM_TIMEOUT_MS) zmTimeout(p);
+            return;
+        }
+
+        if (!zmInspect(st)) {
+            zmReset();
+            return;
+        }
+
+        zmClickedRef = st;
+        zmSentSerial = zmChatSerial;
+        zmChatValue = Double.NaN;
+
+        mc.interactionManager.clickSlot(h.syncId, f.id, 0, SlotActionType.PICKUP, p);
+
+        zmState = ZmState.WAIT;
+        zmSince = now;
     }
 
     // ---------------- AntyKostka ----------------
@@ -614,6 +882,7 @@ public class BapeHackClient implements ClientModInitializer {
             case 5 -> antyKostkaEnabled;
             case 6 -> pearlTrackerEnabled;
             case 7 -> armorHoverEnabled;
+            case 9 -> autoZmiankaEnabled;
             default -> false;
         };
     }
@@ -630,6 +899,7 @@ public class BapeHackClient implements ClientModInitializer {
             case 5 -> antyKostkaEnabled = now;
             case 6 -> pearlTrackerEnabled = now;
             case 7 -> armorHoverEnabled = now;
+            case 9 -> autoZmiankaEnabled = now;
             default -> {
                 return;
             }
@@ -789,6 +1059,10 @@ public class BapeHackClient implements ClientModInitializer {
         p.setProperty("armorHoverEnabled", String.valueOf(armorHoverEnabled));
         p.setProperty("dripDelayDefault", String.valueOf(dripDelayDefault));
 
+        p.setProperty("autoZmiankaEnabled", String.valueOf(autoZmiankaEnabled));
+        p.setProperty("zmiankaMode", String.valueOf(zmiankaMode));
+        p.setProperty("zmiankaPercent", String.valueOf(zmiankaPercent));
+
         for (Map.Entry<String, Integer> e : dripDelays.entrySet()) {
             p.setProperty("dripDelay." + e.getKey(), String.valueOf(e.getValue()));
         }
@@ -903,6 +1177,19 @@ public class BapeHackClient implements ClientModInitializer {
         armorHoverEnabled = Boolean.parseBoolean(
                 p.getProperty("armorHoverEnabled", "false").trim()
         );
+
+        autoZmiankaEnabled = Boolean.parseBoolean(
+                p.getProperty("autoZmiankaEnabled", "false").trim()
+        );
+
+        try {
+            zmiankaMode = Math.max(0, Math.min(1,
+                    Integer.parseInt(p.getProperty("zmiankaMode", "0").trim())));
+
+            zmiankaPercent = Math.max(0, Math.min(60,
+                    Integer.parseInt(p.getProperty("zmiankaPercent", "0").trim())));
+        } catch (NumberFormatException ignored) {
+        }
 
         for (int i = 0; i < binds.length; i++) {
             try {
