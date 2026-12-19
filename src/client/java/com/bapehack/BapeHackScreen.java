@@ -394,6 +394,13 @@ public class BapeHackScreen extends Screen {
         c.fill(R(x), py, R(x + w), py + thick(), cc);
     }
 
+    private void vline(DrawContext c, float x, float y, float h, int argb, float f) {
+        int cc = col(argb, f);
+        if ((cc >>> 24) == 0) return;
+        int px = R(x);
+        c.fill(px, R(y), px + thick(), R(y + h), cc);
+    }
+
     private void shadow(DrawContext c, float x, float y, float w, float h, float r, float f) {
         for (int i = 4; i >= 1; i--) {
             box(c, x - i * 2f, y - i * 2f + 3f, w + i * 4f, h + i * 4f, r + i * 2f, 0x0C000000, f);
@@ -727,29 +734,48 @@ public class BapeHackScreen extends Screen {
                     if (live) hits.add(new Hit(x, cy, w, 18, 11, i, 0));
 
                     if (ex > 0.02f) {
-                        float bw = (w - 4f) / 2f;
                         float ae = a * ex;
+                        float by = cy + 21f;
+                        float half = w / 2f;
+                        boolean act = live && ex > 0.9f;
+                        boolean hovL = act && in(mx, my, x, by, half, 16);
+                        boolean hovR = act && in(mx, my, x + half, by, half, 16);
 
-                        for (int k = 0; k < s.opts.length; k++) {
-                            float bx = x + k * (bw + 4f);
-                            float by = cy + 21f;
+                        // jeden duzy przycisk
+                        box(c, x, by, w, 16, 6f, 0x1CFFFFFF, ae);
+                        outline(c, x, by, w, 16, 6f, 0x30FFFFFF, ae);
+
+                        // podswietlenie polowy: wybrana w kolorze akcentu, najechana delikatnie
+                        for (int k = 0; k < 2; k++) {
+                            float tx = k == 0 ? x + 1.5f : x + half + 0.75f;
+                            float tw2 = half - 2.25f;
                             boolean on = k == sel;
-                            boolean ohv = live && ex > 0.9f && in(mx, my, bx, by, bw, 16);
+                            boolean hv = k == 0 ? hovL : hovR;
 
                             if (on) {
-                                box(c, bx - 1.5f, by - 1.5f, bw + 3f, 19f, 7.5f, (0x1C << 24) | ac, ae);
-                                box(c, bx, by, bw, 16, 5f, (0x6A << 24) | ac, ae);
-                                outline(c, bx, by, bw, 16, 5f, (0xDC << 24) | ac, ae);
-                            } else {
-                                box(c, bx, by, bw, 16, 5f, ohv ? 0x34FFFFFF : 0x1CFFFFFF, ae);
-                                outline(c, bx, by, bw, 16, 5f,
-                                        ohv ? ((0x78 << 24) | ac) : 0x30FFFFFF, ae);
+                                box(c, tx - 1.5f, by - 0.5f, tw2 + 3f, 17f, 7f, (0x1C << 24) | ac, ae);
+                                box(c, tx, by + 1.5f, tw2, 13f, 4.5f, (0x6A << 24) | ac, ae);
+                                outline(c, tx, by + 1.5f, tw2, 13f, 4.5f, (0xDC << 24) | ac, ae);
+                            } else if (hv) {
+                                box(c, tx, by + 1.5f, tw2, 13f, 4.5f, 0x22FFFFFF, ae);
                             }
+                        }
 
+                        // linia po srodku
+                        vline(c, x + half - 0.4f, by + 4f, 8f, 0x44FFFFFF, ae);
+
+                        // teksty
+                        for (int k = 0; k < 2; k++) {
                             String o = s.opts[k];
-                            txt(c, o, bx + (bw - tw(o)) / 2f, by + 3.5f, on ? 0xFFFFFF : TEXT, ae);
+                            float cx0 = k == 0 ? x : x + half;
+                            txt(c, o, cx0 + (half - tw(o)) / 2f, by + 3.5f,
+                                    k == sel ? 0xFFFFFF : TEXT, ae);
+                        }
 
-                            if (live && ex > 0.9f) hits.add(new Hit(bx, by, bw, 16, 12, i, k));
+                        // klikalne obie polowy
+                        if (act) {
+                            hits.add(new Hit(x, by, half, 16, 12, i, 0));
+                            hits.add(new Hit(x + half, by, half, 16, 12, i, 1));
                         }
                     }
                 }
