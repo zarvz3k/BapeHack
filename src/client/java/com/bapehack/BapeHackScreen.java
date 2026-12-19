@@ -2,68 +2,145 @@ package com.bapehack;
 
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.gui.widget.TextFieldWidget;
+import net.minecraft.client.util.InputUtil;
 import net.minecraft.text.Text;
 import net.minecraft.util.Util;
 import net.minecraft.util.math.MathHelper;
 import org.lwjgl.glfw.GLFW;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.IntConsumer;
+import java.util.function.IntSupplier;
+import java.util.function.Supplier;
+
 public class BapeHackScreen extends Screen {
 
-    private static final int PW = 320;
-    private static final int PH = 226;
-    private static final int TOP = 10;
-    private static final long ANIM_MS = 300;
+    private static final String[] CAT = {"PvP", "Visual", "Utility"};
+    private static final int[][] CATMODS = {{3, 4, 5}, {0, 6, 8}, {2, 7, 1}};
 
-    private static final int PANEL = 0xC8101216;
-    private static final int CARD = 0xC81A1D22;
-    private static final int CARD_HOVER = 0xC8262A31;
-    private static final int TEXT = 0xFFE6E6E6;
-    private static final int TEXT_DIM = 0xFF8A8F98;
-    private static final int ON = 0xFF4ADE80;
-    private static final int OFF = 0xFF3A3D44;
+    private static final int CW = 140, GAP = 8, HEAD = 26, CARD_H = 20, STEP = 23;
+    private static final int PICK_H = 72;
+    private static final int TEXT = 0xE6E6E6, TEXT_DIM = 0x8A8F98;
+    private static final int PANEL_BG = 0xD0101419, CARD = 0xC81A1D22, CARD_HOVER = 0xC826292F;
 
-    private static final int CH = 30;
+    // ---------- ustawienia ----------
+    private static final class Setting {
+        int type; // 0 check, 1 slider, 2 color, 3 text
+        String label;
+        BooleanSupplier gb; Consumer<Boolean> sb;
+        Supplier<Float> gf; Consumer<Float> sf; float min, max, step;
+        IntSupplier gc; IntConsumer sc; boolean alpha;
+        Supplier<String> gs; Consumer<String> ss; int maxLen;
 
-    // 0 = glowna, 1 = HideEntity, 2 = NameProtect, 3 = AutoDripstone, 4 = AntyKostka, 5 = PearlTracker
-    private int page = 0;
-    private int bindingId = -1;
+        static Setting check(String l, BooleanSupplier g, Consumer<Boolean> s) {
+            Setting x = new Setting(); x.type = 0; x.label = l; x.gb = g; x.sb = s; return x;
+        }
+        static Setting slider(String l, float min, float max, float step, Supplier<Float> g, Consumer<Float> s) {
+            Setting x = new Setting(); x.type = 1; x.label = l; x.min = min; x.max = max; x.step = step; x.gf = g; x.sf = s; return x;
+        }
+        static Setting color(String l, boolean alpha, IntSupplier g, IntConsumer s) {
+            Setting x = new Setting(); x.type = 2; x.label = l; x.alpha = alpha; x.gc = g; x.sc = s; return x;
+        }
+        static Setting text(String l, int maxLen, Supplier<String> g, Consumer<String> s) {
+            Setting x = new Setting(); x.type = 3; x.label = l; x.maxLen = maxLen; x.gs = g; x.ss = s; return x;
+        }
+    }
+
+    private static final class Hit {
+        final int x, y, w, h, kind, a, b;
+        Hit(int x, int y, int w, int h, int kind, int a, int b) {
+            this.x = x; this.y = y; this.w = w; this.h = h; this.kind = kind; this.a = a; this.b = b;
+        }
+    }
+
+    private final List<List<Setting>> settings = new ArrayList<>();
+    private final List<Hit> hits = new ArrayList<>();
+
+    // ---------- stan ----------
+    private float ga = 0f;
     private boolean closing = false;
     private long animStart = Util.getMeasuringTimeMs();
-    private int offY = -2000;
+    private long lastFrame = animStart;
+    private long nowMs = animStart;
 
-    private TextFieldWidget hideField;
-    private TextFieldWidget replaceField;
-    private TextFieldWidget dripField;
-    private TextFieldWidget minField;
+    private int openMod = -1;
+    private boolean wantOpen = false;
+    private float openAnim = 0f;
+    private int openColor = -1;
+    private float colorAnim = 0f;
 
-    private TextFieldWidget rField, gField, bField, aField, thickField, durField;
-    private boolean syncing = false;
-    private int dragTarget = 0; // 1 = kwadrat S/V, 2 = odcien, 3 = alfa
+    private int bindingId = -1;
+    private int flashId = -1;
+    private long flashUntil = 0;
+    private final float[] slide = new float[9];
+    private final long[] shake = new long[9];
+
+    // edycja tekstu / liczb
+    private Setting editS = null;
+    private int editKind = 0; // 1 wartosc suwaka, 2 tekst, 3 kanal koloru
+    private int editCh = 0;
+    private final StringBuilder buf = new StringBuilder();
+
+    // picker
+    private Setting pickSet = null;
+    private float pickH, pickS, pickV;
+    private int pickA = 255;
+
+    // przeciaganie
+    private int dragKind = 0;
+    private Hit dragHit = null;
+    private Setting dragSet = null;
 
     public BapeHackScreen() {
         super(Text.literal("BapeHack"));
+        for (int i = 0; i < 9; i++) settings.add(new ArrayList<>());
+
+        List<Setting> he = settings.get(0);
+        he.add(Setting.check("Ukryj Wagony", () -> BapeHackClient.hideMinecarts, v -> BapeHackClient.hideMinecarts = v));
+        he.add(Setting.check("Bez kolizji wagonów", () -> BapeHackClient.noMinecartHit, v -> BapeHackClient.noMinecartHit = v));
+        he.add(Setting.check("Ukryj Banery", () -> BapeHackClient.hideBanners, v -> BapeHackClient.hideBanners = v));
+        he.add(Setting.check("Ukryj Obrazy", () -> BapeHackClient.hidePaintings, v -> BapeHackClient.hidePaintings = v));
+
+        List<Setting> np = settings.get(2);
+        np.add(Setting.text("Ukryj nick", 32, () -> BapeHackClient.nameHide, v -> BapeHackClient.nameHide = v));
+        np.add(Setting.text("Zamień nick", 48, () -> BapeHackClient.nameReplace, v -> BapeHackClient.nameReplace = v));
+
+        settings.get(4).add(Setting.slider("Opóźnienie", 1, 20, 1,
+                () -> (float) BapeHackClient.getDripDelay(), v -> BapeHackClient.setDripDelay(Math.round(v))));
+
+        List<Setting> pt = settings.get(6);
+        pt.add(Setting.slider("Grubość", 1, 9, 0.1f, () -> BapeHackClient.pearlThickness, v -> BapeHackClient.pearlThickness = v));
+        pt.add(Setting.slider("Czas", 1, 120, 1, () -> BapeHackClient.pearlDuration, v -> BapeHackClient.pearlDuration = v));
+        pt.add(Setting.color("Kolor", true, () -> BapeHackClient.pearlColor, v -> BapeHackClient.pearlColor = v));
+
+        settings.get(8).add(Setting.color("Kolor", false, () -> BapeHackClient.guiColor, v -> BapeHackClient.guiColor = v));
     }
 
-    private int ph() { return page == 1 ? 190 : PH; }
-    private int px() { return (this.width - PW) / 2; }
-    private int py() { return TOP + offY; }
-
-    private int cardX(int col) { return px() + 10 + col * ((PW - 30) / 2 + 10); }
-    private int cardY(int row) { return py() + 36 + row * 36; }
-    private int cardW(boolean full) { return full ? PW - 20 : (PW - 30) / 2; }
-
-    private int modX(int id) { return cardX(id % 2); }
-    private int modY(int id) { return cardY(id / 2); }
-
-    // ustawienia maja: HideEntity (0), NameProtect (2), AutoDripstone (4), AntyKostka (5), PearlTracker (6)
-    private static boolean hasSettings(int id) { return id == 0 || id == 2 || id == 4 || id == 5 || id == 6; }
-    private static int settingsPage(int id) {
-        return switch (id) { case 0 -> 1; case 2 -> 2; case 4 -> 3; case 5 -> 4; case 6 -> 5; default -> 0; };
+    // ---------- pomocnicze ----------
+    private int acc() { return BapeHackClient.guiColor & 0xFFFFFF; }
+    private static float sm(float t) { t = Math.max(0f, Math.min(1f, t)); return t * t * (3 - 2 * t); }
+    private static float approach(float v, float target, float step) {
+        return v < target ? Math.min(target, v + step) : Math.max(target, v - step);
     }
-
     private static boolean in(double mx, double my, int x, int y, int w, int h) {
         return mx >= x && mx < x + w && my >= y && my < y + h;
+    }
+    private static double clamp01(double v) { return Math.max(0.0, Math.min(1.0, v)); }
+
+    private int col(int argb, float f) {
+        int a = (int) (((argb >>> 24) & 255) * f * ga);
+        a = Math.max(0, Math.min(255, a));
+        return (a << 24) | (argb & 0xFFFFFF);
+    }
+
+    private void txt(DrawContext c, String s, int x, int y, int rgb, float f) {
+        int a = (int) (255 * f * ga);
+        if (a < 8) return;
+        c.drawText(this.textRenderer, s, x, y, (Math.min(a, 255) << 24) | (rgb & 0xFFFFFF), false);
     }
 
     private static void rrect(DrawContext c, int x, int y, int w, int h, int r, int col) {
@@ -77,441 +154,358 @@ public class BapeHackScreen extends Screen {
         if (h - 2 * r > 0) c.fill(x, y + r, x + w, y + h - r, col);
     }
 
-    private static void toggle(DrawContext c, int x, int y, boolean on) {
-        rrect(c, x, y, 26, 12, 6, on ? ON : OFF);
-        int kx = on ? x + 15 : x + 1;
-        rrect(c, kx, y + 1, 10, 10, 5, 0xFFFFFFFF);
+    private void rr(DrawContext c, int x, int y, int w, int h, int r, int argb, float f) {
+        rrect(c, x, y, w, h, r, col(argb, f));
     }
 
-    @Override
-    protected void init() {
-        int fx = px() + 10;
-        int fw = PW - 20;
-
-        hideField = new TextFieldWidget(this.textRenderer, fx, 0, fw, 18, Text.literal("ukryj"));
-        hideField.setMaxLength(32);
-        hideField.setText(BapeHackClient.nameHide);
-        hideField.setChangedListener(s -> BapeHackClient.nameHide = s);
-        this.addDrawableChild(hideField);
-
-        replaceField = new TextFieldWidget(this.textRenderer, fx, 0, fw, 18, Text.literal("zamien"));
-        replaceField.setMaxLength(48);
-        replaceField.setText(BapeHackClient.nameReplace);
-        replaceField.setChangedListener(s -> BapeHackClient.nameReplace = s);
-        this.addDrawableChild(replaceField);
-
-        dripField = new TextFieldWidget(this.textRenderer, fx, 0, 60, 18, Text.literal("drip"));
-        dripField.setMaxLength(2);
-        dripField.setTextPredicate(s -> s.matches("\\d{0,2}"));
-        dripField.setText(String.valueOf(BapeHackClient.getDripDelay()));
-        dripField.setChangedListener(s -> {
-            if (s.isEmpty()) return;
-            try {
-                BapeHackClient.setDripDelay(Integer.parseInt(s));
-            } catch (NumberFormatException ignored) {
-            }
-        });
-        this.addDrawableChild(dripField);
-
-        minField = new TextFieldWidget(this.textRenderer, fx, 0, 60, 18, Text.literal("min"));
-        minField.setMaxLength(1);
-        minField.setTextPredicate(s -> s.matches("[0-9]?"));
-        minField.setText(String.valueOf(BapeHackClient.antyKostkaMin));
-        minField.setChangedListener(s -> {
-            if (s.isEmpty()) return;
-            try {
-                BapeHackClient.antyKostkaMin = Math.max(2, Math.min(9, Integer.parseInt(s)));
-            } catch (NumberFormatException ignored) {
-            }
-        });
-        this.addDrawableChild(minField);
-
-        rField = colorField(fx + 142, "R");
-        gField = colorField(fx + 142, "G");
-        bField = colorField(fx + 142, "B");
-        aField = new TextFieldWidget(this.textRenderer, fx + 142, 0, 50, 18, Text.literal("A"));
-        aField.setMaxLength(3);
-        aField.setTextPredicate(s -> s.matches("\\d{0,3}"));
-        aField.setChangedListener(s -> {
-            if (syncing || s.isEmpty()) return;
-            BapeHackClient.pearlA = Math.max(4, Math.min(255, Integer.parseInt(s)));
-        });
-        this.addDrawableChild(aField);
-
-        thickField = new TextFieldWidget(this.textRenderer, fx, 0, 50, 18, Text.literal("grubosc"));
-        thickField.setMaxLength(1);
-        thickField.setTextPredicate(s -> s.matches("[0-9]?"));
-        thickField.setChangedListener(s -> {
-            if (s.isEmpty()) return;
-            BapeHackClient.pearlThickness = Math.max(1, Math.min(9, Integer.parseInt(s)));
-        });
-        this.addDrawableChild(thickField);
-
-        durField = new TextFieldWidget(this.textRenderer, fx + 142, 0, 50, 18, Text.literal("czas"));
-        durField.setMaxLength(3);
-        durField.setTextPredicate(s -> s.matches("\\d{0,3}"));
-        durField.setChangedListener(s -> {
-            if (s.isEmpty()) return;
-            BapeHackClient.pearlDuration = Math.max(1, Math.min(120, Integer.parseInt(s)));
-        });
-        this.addDrawableChild(durField);
-
-        syncColorFields();
-        thickField.setText(String.valueOf(BapeHackClient.pearlThickness));
-        durField.setText(String.valueOf(BapeHackClient.pearlDuration));
-
-        updateFields();
-    }
-
-    private TextFieldWidget colorField(int x, String name) {
-        TextFieldWidget f = new TextFieldWidget(this.textRenderer, x, 0, 50, 18, Text.literal(name));
-        f.setMaxLength(3);
-        f.setTextPredicate(s -> s.matches("\\d{0,3}"));
-        f.setChangedListener(s -> rgbFromFields());
-        this.addDrawableChild(f);
-        return f;
-    }
-
-    private void syncColorFields() {
-        syncing = true;
-        int rgb = BapeHackClient.pearlRgb();
-        rField.setText(String.valueOf((rgb >> 16) & 255));
-        gField.setText(String.valueOf((rgb >> 8) & 255));
-        bField.setText(String.valueOf(rgb & 255));
-        aField.setText(String.valueOf(BapeHackClient.pearlA));
-        syncing = false;
-    }
-
-    private void rgbFromFields() {
-        if (syncing) return;
-        try {
-            int r = Math.min(255, Integer.parseInt(rField.getText()));
-            int g = Math.min(255, Integer.parseInt(gField.getText()));
-            int b = Math.min(255, Integer.parseInt(bField.getText()));
-            float[] hsb = java.awt.Color.RGBtoHSB(r, g, b, null);
-            BapeHackClient.pearlH = hsb[0];
-            BapeHackClient.pearlS = hsb[1];
-            BapeHackClient.pearlV = hsb[2];
-        } catch (NumberFormatException ignored) {
+    private static float[] toHsv(int rgb) {
+        int r = (rgb >> 16) & 255, g = (rgb >> 8) & 255, b = rgb & 255;
+        int mx = Math.max(r, Math.max(g, b)), mn = Math.min(r, Math.min(g, b));
+        float v = mx / 255f, s = mx == 0 ? 0 : (mx - mn) / (float) mx, h = 0;
+        if (mx != mn) {
+            float d = mx - mn;
+            if (mx == r) h = ((g - b) / d) % 6f;
+            else if (mx == g) h = (b - r) / d + 2;
+            else h = (r - g) / d + 4;
+            h /= 6f;
+            if (h < 0) h += 1f;
         }
+        return new float[]{h, s, v};
     }
 
-    private static double clamp01(double v) { return Math.max(0.0, Math.min(1.0, v)); }
-
-    private boolean pickerPress(double mx, double my) {
-        int x = px(), y = py();
-        if (in(mx, my, x + 10, y + 30, 100, 64)) dragTarget = 1;
-        else if (in(mx, my, x + 116, y + 30, 10, 64)) dragTarget = 2;
-        else if (in(mx, my, x + 10, y + 100, 116, 8)) dragTarget = 3;
-        else return false;
-        pickerDrag(mx, my);
-        return true;
+    private static String shortKey(int code) {
+        return switch (code) {
+            case GLFW.GLFW_KEY_RIGHT_SHIFT -> "RSHIFT";
+            case GLFW.GLFW_KEY_LEFT_SHIFT -> "LSHIFT";
+            case GLFW.GLFW_KEY_RIGHT_CONTROL -> "RCTRL";
+            case GLFW.GLFW_KEY_LEFT_CONTROL -> "LCTRL";
+            case GLFW.GLFW_KEY_RIGHT_ALT -> "RALT";
+            case GLFW.GLFW_KEY_LEFT_ALT -> "LALT";
+            case GLFW.GLFW_KEY_SPACE -> "SPACE";
+            default -> BapeHackClient.keyName(code).toUpperCase();
+        };
     }
 
-    private void pickerDrag(double mx, double my) {
-        int x = px(), y = py();
-        switch (dragTarget) {
-            case 1 -> {
-                BapeHackClient.pearlS = (float) clamp01((mx - (x + 10)) / 99.0);
-                BapeHackClient.pearlV = (float) (1.0 - clamp01((my - (y + 30)) / 63.0));
-            }
-            case 2 -> BapeHackClient.pearlH = (float) Math.min(0.999, clamp01((my - (y + 30)) / 63.0));
-            case 3 -> BapeHackClient.pearlA = Math.max(4, (int) Math.round(clamp01((mx - (x + 10)) / 115.0) * 255));
-            default -> { return; }
-        }
-        syncColorFields();
+    private static int rowH(int type) {
+        return switch (type) { case 0 -> 20; case 1 -> 32; case 2 -> 20; default -> 34; };
     }
 
-    private void drawPicker(DrawContext c) {
-        int x = px(), y = py();
-        float h = BapeHackClient.pearlH;
-        int rgb = BapeHackClient.pearlRgb();
-
-        // kwadrat nasycenie / jasnosc
-        for (int i = 0; i < 100; i++) {
-            int top = 0xFF000000 | MathHelper.hsvToRgb(h, i / 99.0f, 1.0f);
-            c.fillGradient(x + 10 + i, y + 30, x + 11 + i, y + 94, top, 0xFF000000);
+    private int settingsHeight(int mod) {
+        List<Setting> l = settings.get(mod);
+        int sh = 0;
+        for (int i = 0; i < l.size(); i++) {
+            sh += rowH(l.get(i).type);
+            if (i == openColor) sh += Math.round((PICK_H + 4) * sm(colorAnim));
         }
-        int mx = x + 10 + Math.round(BapeHackClient.pearlS * 99);
-        int my = y + 30 + Math.round((1.0f - BapeHackClient.pearlV) * 63);
-        c.fill(mx - 3, my - 3, mx + 4, my + 4, 0xFFFFFFFF);
-        c.fill(mx - 2, my - 2, mx + 3, my + 3, 0xFF000000 | rgb);
-
-        // pasek odcienia
-        for (int j = 0; j < 64; j++) {
-            c.fill(x + 116, y + 30 + j, x + 126, y + 31 + j, 0xFF000000 | MathHelper.hsvToRgb(j / 64.0f, 1.0f, 1.0f));
-        }
-        int hy = y + 30 + Math.round(h * 63);
-        c.fill(x + 114, hy - 1, x + 128, hy + 2, 0xFFFFFFFF);
-
-        // pasek alfa
-        c.fill(x + 10, y + 100, x + 126, y + 108, 0xFF404040);
-        for (int i = 0; i < 116; i++) {
-            int al = Math.max(4, Math.round(i / 115.0f * 255));
-            c.fill(x + 10 + i, y + 100, x + 11 + i, y + 108, (al << 24) | rgb);
-        }
-        int ax = x + 10 + Math.round(BapeHackClient.pearlA / 255.0f * 115);
-        c.fill(ax - 1, y + 98, ax + 2, y + 110, 0xFFFFFFFF);
+        return sh;
     }
 
-    private void updateFields() {
-        boolean nameVis = page == 2 && !closing;
-        hideField.visible = nameVis;
-        hideField.active = nameVis;
-        replaceField.visible = nameVis;
-        replaceField.active = nameVis;
+    private boolean hasSettings(int id) { return !settings.get(id).isEmpty(); }
+    private static boolean contains(int[] a, int v) { for (int x : a) if (x == v) return true; return false; }
 
-        boolean dripVis = page == 3 && !closing;
-        dripField.visible = dripVis;
-        dripField.active = dripVis;
-
-        if (!nameVis) {
-            hideField.setFocused(false);
-            replaceField.setFocused(false);
-        }
-        if (!dripVis) {
-            dripField.setFocused(false);
-        }
-
-        boolean minVis = page == 4 && !closing;
-        minField.visible = minVis;
-        minField.active = minVis;
-        if (!minVis) minField.setFocused(false);
-
-        boolean pv = page == 5 && !closing;
-        for (TextFieldWidget f : new TextFieldWidget[]{rField, gField, bField, aField, thickField, durField}) {
-            f.visible = pv;
-            f.active = pv;
-            if (!pv) f.setFocused(false);
-        }
-    }
-
-    private void updateAnim() {
-        float t = Math.min(1.0f, (Util.getMeasuringTimeMs() - animStart) / (float) ANIM_MS);
-        int hidden = -(ph() + TOP);
-        if (closing) {
-            float e = t * t * t;
-            offY = (int) (hidden * e);
+    // ---------- animacje ----------
+    private void updateAnims(float dt, long now) {
+        if (!closing) {
+            ga = sm((now - animStart) / 250f);
         } else {
-            float e = 1.0f - (float) Math.pow(1.0f - t, 3);
-            offY = (int) (hidden * (1.0f - e));
+            ga = 1f - sm((now - animStart) / 150f);
         }
-        if (closing && t >= 1.0f) {
-            super.close();
+        openAnim = approach(openAnim, wantOpen ? 1f : 0f, dt * 6f);
+        if (!wantOpen && openAnim <= 0f) {
+            openMod = -1;
+            openColor = -1;
+        }
+        colorAnim = approach(colorAnim, openColor >= 0 ? 1f : 0f, dt * 7f);
+
+        boolean alt = InputUtil.isKeyPressed(this.client.getWindow().getHandle(), GLFW.GLFW_KEY_LEFT_ALT);
+        for (int i = 0; i < 9; i++) {
+            boolean t = bindingId == i
+                    || (flashId == i && now < flashUntil)
+                    || (alt && BapeHackClient.binds[i] >= 0);
+            slide[i] = approach(slide[i], t ? 1f : 0f, dt * 7f);
         }
     }
 
     @Override
     public void render(DrawContext c, int mx, int my, float delta) {
-        updateAnim();
-        hideField.setY(py() + 46);
-        replaceField.setY(py() + 84);
-        dripField.setY(py() + 62);
-        minField.setY(py() + 92);
-        rField.setY(py() + 30);
-        gField.setY(py() + 52);
-        bField.setY(py() + 74);
-        aField.setY(py() + 96);
-        thickField.setY(py() + 132);
-        durField.setY(py() + 132);
+        long now = Util.getMeasuringTimeMs();
+        nowMs = now;
+        float dt = Math.min(0.1f, (now - lastFrame) / 1000f);
+        lastFrame = now;
+        updateAnims(dt, now);
+
         super.render(c, mx, my, delta);
-    }
+        hits.clear();
 
-    private void moduleCard(DrawContext c, int mx, int my, int id) {
-        int x = modX(id), y = modY(id), w = cardW(false);
-        rrect(c, x, y, w, CH, 6, in(mx, my, x, y, w, CH) ? CARD_HOVER : CARD);
-
-        boolean showBind = bindingId == id || BapeHackClient.binds[id] >= 0;
-        c.drawText(this.textRenderer, BapeHackClient.MODULE_NAMES[id], x + 10, y + (showBind ? 6 : 11), TEXT, false);
-
-        if (showBind) {
-            String b = bindingId == id ? "Bind:" : "Bind: " + BapeHackClient.keyName(BapeHackClient.binds[id]);
-            c.getMatrices().push();
-            c.getMatrices().translate(x + 10, y + 18, 0);
-            c.getMatrices().scale(0.75f, 0.75f, 1.0f);
-            c.drawText(this.textRenderer, b, 0, 0, TEXT_DIM, false);
-            c.getMatrices().pop();
+        if (closing && ga <= 0f) {
+            super.close();
+            return;
         }
 
-        if (hasSettings(id)) {
-            c.drawText(this.textRenderer, ">", x + w - 46, y + 11, TEXT_DIM, false);
-        }
-        if (id != 8) toggle(c, x + w - 36, y + 9, BapeHackClient.isEnabled(id));
-    }
+        int totalW = 3 * CW + 2 * GAP;
+        int x0 = (this.width - totalW) / 2;
+        int y0 = this.height / 2 - 75;
 
-    @Override
-    public void renderBackground(DrawContext c, int mx, int my, float delta) {
-        super.renderBackground(c, mx, my, delta);
+        for (int ci = 0; ci < 3; ci++) {
+            int colX = x0 + ci * (CW + GAP);
+            int[] mods = CATMODS[ci];
+            boolean hasOpen = openMod >= 0 && contains(mods, openMod);
+            float a = hasOpen ? sm(openAnim) : 0f;
 
-        int x = px();
-        int y = py();
-        rrect(c, x, y, PW, ph(), 8, PANEL);
-
-        if (page == 0) {
-            c.drawText(this.textRenderer, "BapeHack", x + 12, y + 12, TEXT, true);
-            for (int id = 0; id < BapeHackClient.MODULE_NAMES.length; id++) {
-                moduleCard(c, mx, my, id);
+            int baseH = HEAD + 3 * STEP + 3;
+            int h = baseH;
+            if (hasOpen) {
+                int openH = HEAD + STEP + 2 + settingsHeight(openMod) + 4;
+                h = Math.round(baseH + (openH - baseH) * a);
             }
-        } else if (page == 1) {
-            header(c, mx, my, "HideEntity");
-            row(c, mx, my, 0, "Ukryj wagony", BapeHackClient.hideMinecarts);
-            row(c, mx, my, 1, "Bez kolizji wagonów", BapeHackClient.noMinecartHit);
-            row(c, mx, my, 2, "Ukryj Obrazy", BapeHackClient.hidePaintings);
-            row(c, mx, my, 3, "Ukryj Banery", BapeHackClient.hideBanners);
-        } else if (page == 2) {
-            header(c, mx, my, "NameProtect");
-            c.drawText(this.textRenderer, "Ukryj nick", x + 10, y + 34, TEXT_DIM, false);
-            c.drawText(this.textRenderer, "Zamień nick", x + 10, y + 72, TEXT_DIM, false);
-        } else if (page == 3) {
-            header(c, mx, my, "AutoDripstone");
-            c.drawText(this.textRenderer, "Opóźnienie (ticki), 1-20", x + 10, y + 34, TEXT_DIM, false);
-            c.drawText(this.textRenderer, "Serwer: " + BapeHackClient.serverKey(), x + 10, y + 90, TEXT_DIM, false);
-            c.drawText(this.textRenderer, "Wartość zapisuje się osobno dla każdego serwera.",
-                    x + 10, y + 104, TEXT_DIM, false);
-        } else if (page == 4) {
-            header(c, mx, my, "AntyKostka");
-            row(c, mx, my, 0, "Działanie w ekwipunku", BapeHackClient.antyKostkaInv);
-            c.drawText(this.textRenderer, "Min. zmian slotów, żeby cofnąć (2-9)", x + 10, y + 80, TEXT_DIM, false);
-        } else if (page == 5) {
-            header(c, mx, my, "PearlTracker");
-            drawPicker(c);
-            c.drawText(this.textRenderer, "R", x + 140, y + 35, TEXT_DIM, false);
-            c.drawText(this.textRenderer, "G", x + 140, y + 57, TEXT_DIM, false);
-            c.drawText(this.textRenderer, "B", x + 140, y + 79, TEXT_DIM, false);
-            c.drawText(this.textRenderer, "A", x + 140, y + 101, TEXT_DIM, false);
-            c.drawText(this.textRenderer, "Grubość (1-9)", x + 10, y + 120, TEXT_DIM, false);
-            c.drawText(this.textRenderer, "Czas (s)", x + 152, y + 120, TEXT_DIM, false);
-        }
-    }
 
-    private void header(DrawContext c, int mx, int my, String title) {
-        int x = px();
-        int y = py();
-        boolean backHov = in(mx, my, x + 8, y + 8, 50, 16);
-        c.drawText(this.textRenderer, "< Wróć", x + 12, y + 12, backHov ? TEXT : TEXT_DIM, false);
-        c.drawText(this.textRenderer, title, x + PW - 12 - this.textRenderer.getWidth(title),
-                y + 12, TEXT, true);
-    }
+            // panel
+            int ac = acc();
+            rr(c, colX, y0, CW, h, 8, (0x55 << 24) | ac, 1f);
+            rr(c, colX + 1, y0 + 1, CW - 2, h - 2, 7, PANEL_BG, 1f);
+            c.fillGradient(colX + 4, y0 + 3, colX + CW - 4, y0 + HEAD - 5, col((0x38 << 24) | ac, 1f), col(ac, 1f));
 
-    private void row(DrawContext c, int mx, int my, int i, String label, boolean on) {
-        int cx = cardX(0), cy = cardY(i), w = cardW(true);
-        rrect(c, cx, cy, w, CH, 6, in(mx, my, cx, cy, w, CH) ? CARD_HOVER : CARD);
-        c.drawText(this.textRenderer, label, cx + 10, cy + 11, TEXT, false);
-        toggle(c, cx + w - 36, cy + 9, on);
-    }
-
-    @Override
-    public boolean mouseClicked(double mx, double my, int button) {
-        if (closing) return true;
-
-        if (page == 0) {
-            for (int id = 0; id < BapeHackClient.MODULE_NAMES.length; id++) {
-                if (!in(mx, my, modX(id), modY(id), cardW(false), CH)) continue;
-                if (button == 0) {
-                    bindingId = -1;
-                    if (id != 8) BapeHackClient.toggle(id);
-                } else if (button == 2) {
-                    bindingId = id;
-                } else if (button == 1 && hasSettings(id)) {
-                    bindingId = -1;
-                    page = settingsPage(id);
-                    if (page == 3) dripField.setText(String.valueOf(BapeHackClient.getDripDelay()));
-                    if (page == 4) minField.setText(String.valueOf(BapeHackClient.antyKostkaMin));
-                    if (page == 5) {
-                        syncColorFields();
-                        thickField.setText(String.valueOf(BapeHackClient.pearlThickness));
-                        durField.setText(String.valueOf(BapeHackClient.pearlDuration));
-                    }
-                    updateFields();
-                }
-                return true;
+            int ha = (int) (255 * ga);
+            if (ha >= 8) {
+                int tw = this.textRenderer.getWidth(CAT[ci]);
+                c.drawText(this.textRenderer, CAT[ci], colX + (CW - tw) / 2, y0 + 8, (ha << 24) | ac, true);
             }
-            bindingId = -1;
-        } else {
-            if (page == 5 && button == 0 && pickerPress(mx, my)) return true;
-            if (button == 1 || (button == 0 && in(mx, my, px() + 8, py() + 8, 50, 16))) {
-                page = 0;
-                updateFields();
-                return true;
+            c.fill(colX + 8, y0 + HEAD - 5, colX + CW - 8, y0 + HEAD - 4, col((0x55 << 24) | ac, 1f));
+
+            for (int k = 0; k < 3; k++) {
+                int id = mods[k];
+                boolean sel = hasOpen && id == openMod;
+                float f = hasOpen ? (sel ? 1f : 1f - a) : 1f;
+                int cy = y0 + HEAD + k * STEP;
+                if (sel) cy = Math.round(cy + ((y0 + HEAD) - cy) * a);
+                if (f > 0.02f) card(c, colX + 6, cy, CW - 12, id, f, mx, my);
             }
-            if (page == 1 && button == 0) {
-                if (in(mx, my, cardX(0), cardY(0), cardW(true), CH)) {
-                    BapeHackClient.hideMinecarts = !BapeHackClient.hideMinecarts;
-                    return true;
-                }
-                if (in(mx, my, cardX(0), cardY(1), cardW(true), CH)) {
-                    BapeHackClient.noMinecartHit = !BapeHackClient.noMinecartHit;
-                    return true;
-                }
-                if (in(mx, my, cardX(0), cardY(2), cardW(true), CH)) {
-                    BapeHackClient.hidePaintings = !BapeHackClient.hidePaintings;
-                    return true;
-                }
-                if (in(mx, my, cardX(0), cardY(3), cardW(true), CH)) {
-                    BapeHackClient.hideBanners = !BapeHackClient.hideBanners;
-                    return true;
-                }
-            }
-            if (page == 4 && button == 0
-                    && in(mx, my, cardX(0), cardY(0), cardW(true), CH)) {
-                BapeHackClient.antyKostkaInv = !BapeHackClient.antyKostkaInv;
-                return true;
+            if (hasOpen && a > 0.02f) {
+                drawSettings(c, colX + 6, y0 + HEAD + STEP + 2, CW - 12, openMod, a, mx, my);
             }
         }
-        return super.mouseClicked(mx, my, button);
     }
 
-    @Override
-    public boolean mouseDragged(double mx, double my, int button, double dx, double dy) {
-        if (page == 5 && dragTarget != 0 && button == 0) {
-            pickerDrag(mx, my);
-            return true;
+    private void card(DrawContext c, int x, int y, int w, int id, float f, int mx, int my) {
+        boolean live = f > 0.6f;
+        boolean on = id == 8 || BapeHackClient.isEnabled(id);
+        boolean hov = live && in(mx, my, x, y, w, CARD_H);
+        int ac = acc();
+
+        int sx = 0;
+        long st = shake[id];
+        if (st > 0 && nowMs - st < 350) {
+            float t = (nowMs - st) / 350f;
+            sx = Math.round((float) Math.sin(t * 40) * (1f - t) * 4f);
         }
-        return super.mouseDragged(mx, my, button, dx, dy);
-    }
 
-    @Override
-    public boolean mouseReleased(double mx, double my, int button) {
-        dragTarget = 0;
-        return super.mouseReleased(mx, my, button);
-    }
+        if (on) rr(c, x, y, w, CARD_H, 5, ((hov ? 0xE0 : 0xBE) << 24) | ac, f);
+        else rr(c, x, y, w, CARD_H, 5, hov ? CARD_HOVER : CARD, f);
 
-    @Override
-    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if (bindingId >= 0) {
-            if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
-                // anulowanie
-            } else if (keyCode == GLFW.GLFW_KEY_DELETE || keyCode == GLFW.GLFW_KEY_BACKSPACE) {
-                BapeHackClient.binds[bindingId] = bindingId == 8 ? GLFW.GLFW_KEY_RIGHT_CONTROL : -1;
+        String name = BapeHackClient.MODULE_NAMES[id];
+        int tw = this.textRenderer.getWidth(name);
+        float s = sm(slide[id]);
+        int centerX = x + (w - tw) / 2;
+        int leftX = x + 8;
+        int tx = Math.round(centerX + (leftX - centerX) * s) + sx;
+        txt(c, name, tx, y + 6, on ? 0xFFFFFF : TEXT, f);
+
+        if (s > 0.02f) {
+            String right;
+            if (bindingId == id) {
+                String[] D = {"", ".", "..", "..."};
+                right = D[(int) ((nowMs / 320) % 4)];
+            } else if (BapeHackClient.binds[id] >= 0) {
+                right = shortKey(BapeHackClient.binds[id]);
             } else {
-                BapeHackClient.binds[bindingId] = keyCode;
+                right = "";
             }
-            bindingId = -1;
-            return true;
+            if (!right.isEmpty()) {
+                txt(c, right, x + w - 8 - this.textRenderer.getWidth(right), y + 6, on ? 0xFFFFFF : TEXT_DIM, f * s);
+            }
         }
-        if (keyCode == BapeHackClient.binds[8]) {
-            this.close();
-            return true;
-        }
-        return super.keyPressed(keyCode, scanCode, modifiers);
+        if (live) hits.add(new Hit(x, y, w, CARD_H, 1, id, 0));
     }
 
-    @Override
-    public void close() {
-        if (!closing) {
-            closing = true;
-            animStart = Util.getMeasuringTimeMs();
-            updateFields();
+    private void drawSettings(DrawContext c, int x, int y, int w, int mod, float a, int mx, int my) {
+        List<Setting> list = settings.get(mod);
+        boolean live = a > 0.6f;
+        int ac = acc();
+        int cy = y;
+
+        for (int i = 0; i < list.size(); i++) {
+            Setting s = list.get(i);
+            switch (s.type) {
+                case 0 -> {
+                    boolean on = s.gb.getAsBoolean();
+                    if (live && in(mx, my, x, cy, w, 18)) rr(c, x, cy, w, 18, 4, 0x28FFFFFF, a);
+                    txt(c, s.label, x + 4, cy + 5, TEXT, a);
+                    int bx = x + w - 18, by = cy + 3;
+                    if (on) {
+                        rr(c, bx, by, 12, 12, 3, 0xFF000000 | ac, a);
+                        int wh = col(0xFFFFFFFF, a);
+                        int[][] pts = {{2, 6}, {3, 7}, {4, 8}, {5, 7}, {6, 6}, {7, 5}, {8, 4}};
+                        for (int[] p : pts) c.fill(bx + p[0], by + p[1], bx + p[0] + 2, by + p[1] + 1, wh);
+                    } else {
+                        rr(c, bx, by, 12, 12, 3, 0x70FFFFFF, a);
+                        rr(c, bx + 1, by + 1, 10, 10, 2, 0xFF16181D, a);
+                    }
+                    if (live) hits.add(new Hit(x, cy, w, 18, 2, i, 0));
+                }
+                case 1 -> {
+                    float v = s.gf.get();
+                    txt(c, s.label + ":", x + 4, cy + 2, TEXT, a);
+                    int bx = x + w - 40, by = cy;
+                    boolean ed = editS == s && editKind == 1;
+                    rr(c, bx, by, 38, 12, 4, ed ? ((0x60 << 24) | ac) : 0x38FFFFFF, a);
+                    String vs = ed ? buf + cursor() : String.format(Locale.ROOT, "%.1f", v);
+                    txt(c, vs, bx + (38 - this.textRenderer.getWidth(vs)) / 2, by + 2, TEXT, a);
+                    int tx = x + 4, ty = cy + 21, tw = w - 8;
+                    float frac = (v - s.min) / (s.max - s.min);
+                    frac = Math.max(0f, Math.min(1f, frac));
+                    int fw = Math.round(tw * frac);
+                    rr(c, tx, ty, tw, 3, 1, 0x44FFFFFF, a);
+                    rr(c, tx, ty, Math.max(2, fw), 3, 1, 0xFF000000 | ac, a);
+                    rr(c, tx + fw - 3, ty - 2, 7, 7, 3, 0xFFFFFFFF, a);
+                    if (live) {
+                        hits.add(new Hit(bx, by, 38, 12, 4, i, 0));
+                        hits.add(new Hit(tx - 2, ty - 6, tw + 4, 14, 3, i, 0));
+                    }
+                }
+                case 2 -> {
+                    int argb = s.gc.getAsInt();
+                    txt(c, s.label + ":", x + 4, cy + 5, TEXT, a);
+                    int sx = x + w - 32, sy = cy + 3;
+                    rr(c, sx, sy, 28, 12, 3, 0x90FFFFFF, a);
+                    int shown = s.alpha ? argb : (0xFF000000 | argb);
+                    rr(c, sx + 1, sy + 1, 26, 10, 2, 0xFF2A2D33, a);
+                    rr(c, sx + 1, sy + 1, 26, 10, 2, shown, a);
+                    if (live) hits.add(new Hit(x, cy, w, 18, 5, i, 0));
+                    if (i == openColor && colorAnim > 0.02f) {
+                        drawPicker(c, x, cy + 22, s, a * colorAnim, live && colorAnim > 0.9f);
+                    }
+                }
+                default -> {
+                    txt(c, s.label, x + 4, cy + 2, TEXT_DIM, a);
+                    boolean ed = editS == s && editKind == 2;
+                    rr(c, x, cy + 13, w, 14, 4, ed ? ((0x50 << 24) | ac) : 0x30FFFFFF, a);
+                    String t = ed ? buf.toString() + cursor() : s.gs.get();
+                    while (this.textRenderer.getWidth(t) > w - 10 && t.length() > 1) t = t.substring(1);
+                    txt(c, t, x + 5, cy + 16, TEXT, a);
+                    if (live) hits.add(new Hit(x, cy + 13, w, 14, 10, i, 0));
+                }
+            }
+            cy += rowH(s.type);
+            if (i == openColor) cy += Math.round((PICK_H + 4) * sm(colorAnim));
         }
     }
 
-    @Override
-    public void removed() {
-        BapeHackClient.saveConfig();
+    private String cursor() { return (nowMs / 500) % 2 == 0 ? "|" : ""; }
+
+    private void drawPicker(DrawContext c, int x, int y, Setting s, float f, boolean live) {
+        if (pickSet != s) return;
+        int rgb = MathHelper.hsvToRgb(pickH, pickS, pickV) & 0xFFFFFF;
+        int svx = x + 58, svw = 70, svh = 52;
+
+        // kwadrat nasycenie / jasnosc
+        for (int i = 0; i < svw; i++) {
+            int top = 0xFF000000 | (MathHelper.hsvToRgb(pickH, i / (float) (svw - 1), 1f) & 0xFFFFFF);
+            c.fillGradient(svx + i, y, svx + i + 1, y + svh, col(top, f), col(0xFF000000, f));
+        }
+        int mx = svx + Math.round(pickS * (svw - 1));
+        int my = y + Math.round((1f - pickV) * (svh - 1));
+        c.fill(mx - 3, my - 3, mx + 4, my + 4, col(0xFFFFFFFF, f));
+        c.fill(mx - 2, my - 2, mx + 3, my + 3, col(0xFF000000 | rgb, f));
+
+        // pasek alfa (pionowy)
+        if (s.alpha) {
+            c.fill(x + 48, y, x + 54, y + svh, col(0xFF404040, f));
+            c.fillGradient(x + 48, y, x + 54, y + svh, col(0xFF000000 | rgb, f), col(0x08000000 | rgb, f));
+            int ay = y + Math.round((1f - pickA / 255f) * (svh - 2));
+            c.fill(x + 46, ay, x + 56, ay + 2, col(0xFFFFFFFF, f));
+        }
+
+        // pasek odcienia (poziomy)
+        for (int i = 0; i < 128; i++) {
+            c.fill(x + i, y + 60, x + i + 1, y + 66, col(0xFF000000 | (MathHelper.hsvToRgb(i / 128f, 1f, 1f) & 0xFFFFFF), f));
+        }
+        int hx = x + Math.round(pickH * 127);
+        c.fill(hx - 1, y + 58, hx + 2, y + 68, col(0xFFFFFFFF, f));
+
+        // pola R G B A
+        String[] names = {"R", "G", "B", "A"};
+        int[] vals = {(rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, pickA};
+        for (int k = 0; k < 4; k++) {
+            if (k == 3 && !s.alpha) break;
+            int fy = y + k * 13;
+            txt(c, names[k], x, fy + 2, TEXT_DIM, f);
+            boolean ed = editS == s && editKind == 3 && editCh == k;
+            rr(c, x + 9, fy, 34, 11, 3, ed ? ((0x60 << 24) | acc()) : 0x38FFFFFF, f);
+            String v = ed ? buf + cursor() : String.valueOf(vals[k]);
+            txt(c, v, x + 9 + (34 - this.textRenderer.getWidth(v)) / 2, fy + 2, TEXT, f);
+            if (live) hits.add(new Hit(x + 9, fy, 34, 11, 9, k, 0));
+        }
+        if (live) {
+            if (s.alpha) hits.add(new Hit(x + 46, y, 10, svh, 8, 0, 0));
+            hits.add(new Hit(svx, y, svw, svh, 6, 0, 0));
+            hits.add(new Hit(x, y + 58, 128, 10, 7, 0, 0));
+        }
     }
 
-    @Override
-    public boolean shouldPause() {
-        return false;
+    // ---------- picker / edycja ----------
+    private void applyPick() {
+        if (pickSet == null) return;
+        int a = pickSet.alpha ? pickA : 255;
+        pickSet.sc.accept((a << 24) | (MathHelper.hsvToRgb(pickH, pickS, pickV) & 0xFFFFFF));
     }
-}
+
+    private void openPicker(Setting s) {
+        int argb = s.gc.getAsInt();
+        float[] h = toHsv(argb & 0xFFFFFF);
+        pickSet = s;
+        pickH = h[0]; pickS = h[1]; pickV = h[2];
+        pickA = s.alpha ? (argb >>> 24) & 255 : 255;
+    }
+
+    private void startEdit(int kind, Setting s, int ch, String initial) {
+        editS = s; editKind = kind; editCh = ch;
+        buf.setLength(0);
+        buf.append(initial);
+    }
+
+    private void commitEdit() {
+        if (editS == null) return;
+        Setting s = editS;
+        int kind = editKind;
+        editS = null;
+        try {
+            if (kind == 1) {
+                float v = Float.parseFloat(buf.toString().replace(',', '.'));
+                v = Math.max(s.min, Math.min(s.max, v));
+                s.sf.accept(v);
+            } else if (kind == 3) {
+                int v = Math.max(0, Math.min(255, Integer.parseInt(buf.toString())));
+                int rgb = MathHelper.hsvToRgb(pickH, pickS, pickV) & 0xFFFFFF;
+                int[] ch = {(rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255};
+                if (editCh == 3) {
+                    pickA = Math.max(4, v);
+                } else {
+                    ch[editCh] = v;
+                    float[] h = toHsv((ch[0] << 16) | (ch[1] << 8) | ch[2]);
+                    pickH = h[0]; pickS = h[1]; pickV = h[2];
+                }
+                applyPick();
+            }
+        } catch (NumberFormatException ignored) {
+        }
+    }
+
+    private void sliderTo(Setting s, Hit h, double mx) {
+        float f = (float) clamp01((mx - h.x - 2) / (double) (h.w - 4));
+        float v = s.min + f * (s.max - s.min);
+        if (s.step > 0) v = Math.round(v / s.step) * s.step;
+        v = Math.max(s.min, Math.min(s.max, v));
+        s.sf.accept(v);
+    }
+
+    private void
