@@ -11,7 +11,7 @@ import org.lwjgl.glfw.GLFW;
 public class BapeHackScreen extends Screen {
 
     private static final int PW = 320;
-    private static final int PH = 200;
+    private static final int PH = 226;
     private static final int TOP = 10;
     private static final long ANIM_MS = 300;
 
@@ -336,7 +336,7 @@ public class BapeHackScreen extends Screen {
         if (hasSettings(id)) {
             c.drawText(this.textRenderer, ">", x + w - 46, y + 11, TEXT_DIM, false);
         }
-        toggle(c, x + w - 36, y + 9, BapeHackClient.isEnabled(id));
+        if (id != 8) toggle(c, x + w - 36, y + 9, BapeHackClient.isEnabled(id));
     }
 
     @Override
@@ -409,7 +409,7 @@ public class BapeHackScreen extends Screen {
                 if (!in(mx, my, modX(id), modY(id), cardW(false), CH)) continue;
                 if (button == 0) {
                     bindingId = -1;
-                    BapeHackClient.toggle(id);
+                    if (id != 8) BapeHackClient.toggle(id);
                 } else if (button == 2) {
                     bindingId = id;
                 } else if (button == 1 && hasSettings(id)) {
@@ -482,14 +482,14 @@ public class BapeHackScreen extends Screen {
             if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
                 // anulowanie
             } else if (keyCode == GLFW.GLFW_KEY_DELETE || keyCode == GLFW.GLFW_KEY_BACKSPACE) {
-                BapeHackClient.binds[bindingId] = -1;
+                BapeHackClient.binds[bindingId] = bindingId == 8 ? GLFW.GLFW_KEY_RIGHT_CONTROL : -1;
             } else {
                 BapeHackClient.binds[bindingId] = keyCode;
             }
             bindingId = -1;
             return true;
         }
-        if (keyCode == GLFW.GLFW_KEY_RIGHT_CONTROL) {
+        if (keyCode == BapeHackClient.binds[8]) {
             this.close();
             return true;
         }
