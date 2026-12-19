@@ -33,7 +33,8 @@ import java.util.function.Supplier;
 public class BapeHackScreen extends Screen {
 
     private static final String[] CAT = {"PvP", "Visual", "Utility"};
-    private static final int[][] CATMODS = {{3, 4, 5}, {0, 6, 8}, {2, 7, 1}};
+    private static final int[][] CATMODS = {{3, 4, 5}, {0, 6, 8}, {2, 7, 1, 9}};
+    private static final int N = 10; // liczba modulow (BapeHackClient.MODULE_NAMES.length)
 
     // wymiary w "jednostkach layoutu" (1 jednostka = 1 piksel GUI przy fit = 1)
     private static final float CW = 150f, GAP = 10f, HEAD = 30f, CARD_H = 22f, STEP = 26f;
@@ -55,6 +56,8 @@ public class BapeHackScreen extends Screen {
         IntSupplier gc; IntConsumer sc; boolean alpha;
         Supplier<String> gs; Consumer<String> ss; int maxLen;
         float anim, hov; // animacje przelacznika / hovera
+        int dec = 1; String suf = ""; // format wartosci suwaka
+        String[] opts; IntSupplier gi; IntConsumer si; boolean open; float expand; // wybor (type 4)
 
         static Setting check(String l, BooleanSupplier g, Consumer<Boolean> s) {
             Setting x = new Setting(); x.type = 0; x.label = l; x.gb = g; x.sb = s; x.anim = g.getAsBoolean() ? 1f : 0f; return x;
@@ -64,6 +67,12 @@ public class BapeHackScreen extends Screen {
         }
         static Setting color(String l, boolean alpha, IntSupplier g, IntConsumer s) {
             Setting x = new Setting(); x.type = 2; x.label = l; x.alpha = alpha; x.gc = g; x.sc = s; return x;
+        }
+        static Setting percent(String l, float min, float max, Supplier<Float> g, Consumer<Float> s) {
+            Setting x = slider(l, min, max, 1f, g, s); x.dec = 0; x.suf = "%"; return x;
+        }
+        static Setting choice(String l, String[] opts, IntSupplier g, IntConsumer s) {
+            Setting x = new Setting(); x.type = 4; x.label = l; x.opts = opts; x.gi = g; x.si = s; return x;
         }
         static Setting text(String l, int maxLen, Supplier<String> g, Consumer<String> s) {
             Setting x = new Setting(); x.type = 3; x.label = l; x.maxLen = maxLen; x.gs = g; x.ss = s; return x;
@@ -103,10 +112,10 @@ public class BapeHackScreen extends Screen {
     private int bindingId = -1;
     private int flashId = -1;
     private long flashUntil = 0;
-    private final float[] slide = new float[9];
-    private final float[] hov = new float[9];
-    private final float[] onA = new float[9];
-    private final long[] shake = new long[9];
+    private final float[] slide = new float[N];
+    private final float[] hov = new float[N];
+    private final float[] onA = new float[N];
+    private final long[] shake = new long[N];
 
     // edycja tekstu / liczb
     private Setting editS = null;
@@ -126,7 +135,7 @@ public class BapeHackScreen extends Screen {
 
     public BapeHackScreen() {
         super(Text.literal("BapeHack"));
-        for (int i = 0; i < 9; i++) {
+        for (int i = 0; i < N; i++) {
             settings.add(new ArrayList<>());
             onA[i] = (i == 8 || BapeHackClient.isEnabled(i)) ? 1f : 0f;
         }
@@ -150,6 +159,13 @@ public class BapeHackScreen extends Screen {
         pt.add(Setting.color("Kolor", true, () -> BapeHackClient.pearlColor, v -> BapeHackClient.pearlColor = v));
 
         settings.get(8).add(Setting.color("Kolor", false, () -> BapeHackClient.guiColor, v -> BapeHackClient.guiColor = v));
+
+        List<Setting> az = settings.get(9);
+        az.add(Setting.choice("Sprawdź:", new String[]{"Opis", "Chat"},
+                () -> BapeHackClient.zmiankaMode, v -> BapeHackClient.zmiankaMode = v));
+        az.add(Setting.percent("Wymagany bonus", 0, 60,
+                () -> (float) BapeHackClient.zmiankaPercent,
+                v -> BapeHackClient.zmiankaPercent = Math.max(0, Math.min(60, Math.round(v)))));
     }
 
     // =====================================================================
@@ -219,7 +235,7 @@ public class BapeHackScreen extends Screen {
     }
 
     private static int rowH(int type) {
-        return switch (type) { case 0 -> 20; case 1 -> 32; case 2 -> 20; default -> 34; };
+        return switch (type) { case 0 -> 20; case 1 -> 32; case 2 -> 20; case 4 -> 20; default -> 34; };
     }
 
     private float settingsHeight(int mod) {
@@ -227,6 +243,7 @@ public class BapeHackScreen extends Screen {
         float sh = 0;
         for (int i = 0; i < l.size(); i++) {
             sh += rowH(l.get(i).type);
+            if (l.get(i).type == 4) sh += 22 * sm(l.get(i).expand);
             if (i == openColor) sh += (PICK_H + 4) * sm(colorAnim);
         }
         return sh;
@@ -442,9 +459,15 @@ public class BapeHackScreen extends Screen {
 
         colorAnim = approach(colorAnim, openColor >= 0 ? 1f : 0f, dt * 7f);
 
+        for (List<Setting> l : settings) {
+            for (Setting st : l) {
+                if (st.type == 4) st.expand = approach(st.expand, st.open ? 1f : 0f, dt * 7f);
+            }
+        }
+
         boolean alt = InputUtil.isKeyPressed(this.client.getWindow().getHandle(), GLFW.GLFW_KEY_LEFT_ALT);
 
-        for (int i = 0; i < 9; i++) {
+        for (int i = 0; i < N; i++) {
             boolean t = bindingId == i
                     || (flashId == i && now < flashUntil)
                     || (alt && BapeHackClient.binds[i] >= 0);
@@ -495,7 +518,7 @@ public class BapeHackScreen extends Screen {
             boolean hasOpen = openMod >= 0 && contains(mods, openMod);
             float a = hasOpen ? sm(openAnim) : 0f;
 
-            float baseH = HEAD + 3 * STEP + 4;
+            float baseH = HEAD + mods.length * STEP + 4;
             float h = baseH;
 
             if (hasOpen) {
@@ -505,7 +528,7 @@ public class BapeHackScreen extends Screen {
 
             panel(c, colX, y0, h, CAT[ci]);
 
-            for (int k = 0; k < 3; k++) {
+            for (int k = 0; k < mods.length; k++) {
                 int id = mods[k];
                 boolean sel = hasOpen && id == openMod;
                 float f = hasOpen ? (sel ? 1f : 1f - a) : 1f;
@@ -648,7 +671,7 @@ public class BapeHackScreen extends Screen {
                     box(c, bx, by, 38, 12, 4f, ed ? ((0x50 << 24) | ac) : 0x22FFFFFF, a);
                     outline(c, bx, by, 38, 12, 4f, ed ? ((0xC0 << 24) | ac) : 0x34FFFFFF, a);
 
-                    String vs = ed ? buf + cursor() : String.format(Locale.ROOT, "%.1f", v);
+                    String vs = ed ? buf + cursor() : fmt(s, v);
                     txt(c, vs, bx + (38 - tw(vs)) / 2f, by + 1.5f, TEXT, a);
 
                     float tx = x + 4, ty = cy + 21, tww = w - 8;
@@ -685,6 +708,52 @@ public class BapeHackScreen extends Screen {
                     }
                 }
 
+                case 4 -> {
+                    boolean hv = live && in(mx, my, x, cy, w, 18);
+                    s.hov = approach(s.hov, hv ? 1f : 0f, dtCur * 10f);
+
+                    float ha = sm(s.hov), ex = sm(s.expand);
+                    int sel = Math.max(0, Math.min(s.opts.length - 1, s.gi.getAsInt()));
+
+                    box(c, x, cy, w, 18, 6f, mix(0x1CFFFFFF, 0x34FFFFFF, ha), a);
+                    outline(c, x, cy, w, 18, 6f,
+                            mix(0x30FFFFFF, (0x78 << 24) | ac, Math.max(ha * 0.65f, ex)), a);
+
+                    txt(c, s.label, x + 8, cy + 4.5f, TEXT, a);
+
+                    String cur = s.opts[sel];
+                    txt(c, cur, x + w - 8 - tw(cur), cy + 4.5f, ac, a);
+
+                    if (live) hits.add(new Hit(x, cy, w, 18, 11, i, 0));
+
+                    if (ex > 0.02f) {
+                        float bw = (w - 4f) / 2f;
+                        float ae = a * ex;
+
+                        for (int k = 0; k < s.opts.length; k++) {
+                            float bx = x + k * (bw + 4f);
+                            float by = cy + 21f;
+                            boolean on = k == sel;
+                            boolean ohv = live && ex > 0.9f && in(mx, my, bx, by, bw, 16);
+
+                            if (on) {
+                                box(c, bx - 1.5f, by - 1.5f, bw + 3f, 19f, 7.5f, (0x1C << 24) | ac, ae);
+                                box(c, bx, by, bw, 16, 5f, (0x6A << 24) | ac, ae);
+                                outline(c, bx, by, bw, 16, 5f, (0xDC << 24) | ac, ae);
+                            } else {
+                                box(c, bx, by, bw, 16, 5f, ohv ? 0x34FFFFFF : 0x1CFFFFFF, ae);
+                                outline(c, bx, by, bw, 16, 5f,
+                                        ohv ? ((0x78 << 24) | ac) : 0x30FFFFFF, ae);
+                            }
+
+                            String o = s.opts[k];
+                            txt(c, o, bx + (bw - tw(o)) / 2f, by + 3.5f, on ? 0xFFFFFF : TEXT, ae);
+
+                            if (live && ex > 0.9f) hits.add(new Hit(bx, by, bw, 16, 12, i, k));
+                        }
+                    }
+                }
+
                 default -> {
                     txt(c, s.label, x + 5, cy + 1.5f, TEXT_DIM, a);
 
@@ -704,7 +773,28 @@ public class BapeHackScreen extends Screen {
             }
 
             cy += rowH(s.type);
+            if (s.type == 4) cy += 22 * sm(s.expand);
             if (i == openColor) cy += (PICK_H + 4) * sm(colorAnim);
+        }
+    }
+
+    private static String fmt(Setting s, float v) {
+        return (s.dec == 0 ? String.valueOf(Math.round(v)) : String.format(Locale.ROOT, "%.1f", v)) + s.suf;
+    }
+
+    private static String editStr(Setting s) {
+        float v = s.gf.get();
+        return s.dec == 0 ? String.valueOf(Math.round(v)) : String.format(Locale.ROOT, "%.1f", v);
+    }
+
+    private void closeChoices(boolean instant) {
+        for (List<Setting> l : settings) {
+            for (Setting st : l) {
+                if (st.type == 4) {
+                    st.open = false;
+                    if (instant) st.expand = 0f;
+                }
+            }
         }
     }
 
@@ -826,6 +916,7 @@ public class BapeHackScreen extends Screen {
             if (kind == 1) {
                 float v = Float.parseFloat(buf.toString().replace(',', '.'));
                 v = Math.max(s.min, Math.min(s.max, v));
+                if (s.dec == 0) v = Math.round(v);
                 s.sf.accept(v);
             } else if (kind == 3) {
                 int v = Math.max(0, Math.min(255, Integer.parseInt(buf.toString())));
@@ -909,6 +1000,7 @@ public class BapeHackScreen extends Screen {
                         openAnim = 0f;
                         openColor = -1;
                         pickSet = null;
+                        closeChoices(true);
                     }
                 } else {
                     shake[id] = Util.getMeasuringTimeMs();
@@ -936,7 +1028,7 @@ public class BapeHackScreen extends Screen {
             }
             case 4 -> {
                 Setting s = list.get(hit.a);
-                startEdit(1, s, 0, String.format(Locale.ROOT, "%.1f", s.gf.get()));
+                startEdit(1, s, 0, editStr(s));
             }
             case 5 -> {
                 Setting s = list.get(hit.a);
@@ -961,6 +1053,14 @@ public class BapeHackScreen extends Screen {
                 Setting s = list.get(hit.a);
                 startEdit(2, s, 0, s.gs.get());
             }
+            case 11 -> {
+                Setting s = list.get(hit.a);
+                s.open = !s.open;
+            }
+            case 12 -> {
+                Setting s = list.get(hit.a);
+                s.si.accept(hit.b);
+            }
             default -> { }
         }
 
@@ -971,6 +1071,7 @@ public class BapeHackScreen extends Screen {
         wantOpen = false;
         openColor = -1;
         editS = null;
+        closeChoices(false);
     }
 
     @Override
