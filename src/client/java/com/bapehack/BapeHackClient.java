@@ -1,3 +1,4 @@
+
 package com.bapehack;
 
 import net.fabricmc.api.ClientModInitializer;
@@ -44,7 +45,6 @@ import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
-import net.minecraft.util.math.MathHelper;
 import org.joml.Matrix4f;
 import org.lwjgl.glfw.GLFW;
 
@@ -113,19 +113,22 @@ public class BapeHackClient implements ClientModInitializer {
     // modul AntyKostka
     public static boolean antyKostkaEnabled = false;
     private static ItemStack[] hotbarSnap = null;
-    public static boolean antyKostkaInv = false;   // dzialanie w ekwipunku
-    public static int antyKostkaMin = 2;           // min. zmian slotow, zeby cofnac
+    private static final int ANTY_KOSTKA_MIN = 3; // zawsze 3 zmiany slotow
 
     // modul PearlTracker
     public static boolean pearlTrackerEnabled = false;
-    public static float pearlH = 0.0f, pearlS = 0.9f, pearlV = 1.0f; // kolor HSV
-    public static int pearlA = 200;          // przezroczystosc 0-255
-    public static int pearlThickness = 3;    // 1-9
-    public static int pearlDuration = 15;    // sekundy
+    public static int pearlColor = 0xC8FF1A1A;   // ARGB
+    public static float pearlThickness = 3;      // 1-9
+    public static float pearlDuration = 15;      // sekundy
+
+    // modul ClickGui
+    public static int guiColor = 0xFF00EAFF;     // kolor akcentu menu
+
     private static final class Trail {
         final List<Vec3d> pts = new ArrayList<>();
         final long start = Util.getMeasuringTimeMs();
     }
+
     private static final Map<Integer, Trail> activeTrails = new HashMap<>();
     private static final List<Trail> allTrails = new ArrayList<>();
 
@@ -135,16 +138,19 @@ public class BapeHackClient implements ClientModInitializer {
     // powiadomienie nad sercami: 0.5 s pelne + 0.5 s fade out
     private static final long NOTICE_HOLD_MS = 500;
     private static final long NOTICE_FADE_MS = 500;
+
     private static final class Notice {
         final String name;
         final boolean on;
         final long start;
+
         Notice(String name, boolean on, long start) {
             this.name = name;
             this.on = on;
             this.start = start;
         }
     }
+
     private static final List<Notice> notices = new ArrayList<>();
 
     @Override
@@ -157,22 +163,28 @@ public class BapeHackClient implements ClientModInitializer {
             // menu: klawisz z modulu ClickGui (wlasny bind, poza Keybinds)
             int menuKey = binds[8] >= 0 ? binds[8] : GLFW.GLFW_KEY_RIGHT_CONTROL;
             boolean menuDown = InputUtil.isKeyPressed(handle, menuKey);
+
             if (menuDown && !prevMenuDown && client.currentScreen == null && client.player != null) {
                 client.setScreen(new BapeHackScreen());
             }
+
             prevMenuDown = menuDown;
 
             // wlasne bindy modulow
             for (int i = 0; i < binds.length; i++) {
-                if (i == 8) continue; // ClickGui obsluguje menu, nie jest przelacznikiem
+                if (i == 8) continue;
+
                 if (binds[i] < 0) {
                     prevDown[i] = false;
                     continue;
                 }
+
                 boolean down = InputUtil.isKeyPressed(handle, binds[i]);
+
                 if (down && !prevDown[i] && client.currentScreen == null) {
                     toggle(i);
                 }
+
                 prevDown[i] = down;
             }
 
@@ -187,21 +199,27 @@ public class BapeHackClient implements ClientModInitializer {
         // AntySteal: nie mozna wlozyc przedmiotu do pustej ramki
         UseEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
             if (!antyItemFrameEnabled || !world.isClient()) return ActionResult.PASS;
+
             if (entity instanceof ItemFrameEntity frame
                     && frame.getHeldItemStack().isEmpty()
                     && !player.getStackInHand(hand).isEmpty()) {
                 return ActionResult.FAIL;
             }
+
             return ActionResult.PASS;
         });
 
         // AntySteal: nie mozna wkladac przedmiotow do dzbankow (decorated pot)
         UseBlockCallback.EVENT.register((player, world, hand, hit) -> {
-            if (!antyItemFrameEnabled || !world.isClient() || player.isSneaking()) return ActionResult.PASS;
+            if (!antyItemFrameEnabled || !world.isClient() || player.isSneaking()) {
+                return ActionResult.PASS;
+            }
+
             if (world.getBlockState(hit.getBlockPos()).getBlock() instanceof DecoratedPotBlock
                     && !player.getStackInHand(hand).isEmpty()) {
                 return ActionResult.FAIL;
             }
+
             return ActionResult.PASS;
         });
 
@@ -211,6 +229,7 @@ public class BapeHackClient implements ClientModInitializer {
                     && entity instanceof PaintingEntity) {
                 return ActionResult.FAIL;
             }
+
             return ActionResult.PASS;
         });
     }
@@ -219,30 +238,41 @@ public class BapeHackClient implements ClientModInitializer {
 
     private static void antyKostkaTick(MinecraftClient client) {
         ClientPlayerEntity p = client.player;
+
         if (p == null || client.interactionManager == null) {
             hotbarSnap = null;
             return;
         }
 
         ItemStack[] cur = new ItemStack[9];
-        for (int i = 0; i < 9; i++) cur[i] = p.getInventory().getStack(i).copy();
 
-        boolean screenBlocks = client.currentScreen != null
-                && (client.currentScreen instanceof BapeHackScreen || !antyKostkaInv);
+        for (int i = 0; i < 9; i++) {
+            cur[i] = p.getInventory().getStack(i).copy();
+        }
+
+        // AntyKostka dziala rowniez w ekwipunku i innych ekranach.
+        // Wyjatkiem jest tylko ekran ClickGUI.
+        boolean screenBlocks = client.currentScreen instanceof BapeHackScreen;
+
         ScreenHandler h = p.currentScreenHandler;
 
-        // bez modulu, z blokujacym ekranem, z przedmiotem na kursorze albo bez wzorca: tylko zapamietaj
-        if (!antyKostkaEnabled || screenBlocks || hotbarSnap == null || !h.getCursorStack().isEmpty()) {
+        if (!antyKostkaEnabled || screenBlocks || hotbarSnap == null
+                || !h.getCursorStack().isEmpty()) {
             hotbarSnap = cur;
             return;
         }
 
         int changed = 0;
+
         for (int i = 0; i < 9; i++) {
-            if (!ItemStack.areEqual(cur[i], hotbarSnap[i])) changed++;
+            if (!ItemStack.areEqual(cur[i], hotbarSnap[i])) {
+                changed++;
+            }
         }
+
         if (changed == 0) return;
-        if (changed < Math.max(2, antyKostkaMin)) {
+
+        if (changed < ANTY_KOSTKA_MIN) {
             hotbarSnap = cur;
             return;
         }
@@ -251,42 +281,60 @@ public class BapeHackClient implements ClientModInitializer {
         ItemStack[] w = cur.clone();
         int[][] swaps = new int[9][2];
         int n = 0;
+
         for (int i = 0; i < 9; i++) {
             if (ItemStack.areEqual(w[i], hotbarSnap[i])) continue;
+
             int j = -1;
+
             for (int k = i + 1; k < 9; k++) {
                 if (ItemStack.areEqual(w[k], hotbarSnap[i])) {
                     j = k;
                     break;
                 }
             }
+
             if (j < 0) {
                 hotbarSnap = cur;
                 return;
             }
+
             ItemStack tmp = w[i];
             w[i] = w[j];
             w[j] = tmp;
+
             swaps[n][0] = i;
             swaps[n][1] = j;
             n++;
         }
 
-        // id slotow hotbara w aktualnie otwartym ekranie (dziala w ekwipunku i w skrzynce)
+        // id slotow hotbara w aktualnie otwartym ekranie
         int[] slotId = new int[9];
         Arrays.fill(slotId, -1);
+
         for (int s = 0; s < h.slots.size(); s++) {
             Slot sl = h.slots.get(s);
+
             if (sl.inventory == p.getInventory() && sl.getIndex() >= 0 && sl.getIndex() < 9) {
                 slotId[sl.getIndex()] = s;
             }
         }
+
         for (int i = 0; i < 9; i++) {
-            if (slotId[i] < 0) { hotbarSnap = cur; return; }
+            if (slotId[i] < 0) {
+                hotbarSnap = cur;
+                return;
+            }
         }
 
         for (int s = 0; s < n; s++) {
-            client.interactionManager.clickSlot(h.syncId, slotId[swaps[s][0]], swaps[s][1], SlotActionType.SWAP, p);
+            client.interactionManager.clickSlot(
+                    h.syncId,
+                    slotId[swaps[s][0]],
+                    swaps[s][1],
+                    SlotActionType.SWAP,
+                    p
+            );
         }
     }
 
@@ -294,7 +342,11 @@ public class BapeHackClient implements ClientModInitializer {
 
     public static String serverKey() {
         MinecraftClient mc = MinecraftClient.getInstance();
-        if (mc.getCurrentServerEntry() != null) return mc.getCurrentServerEntry().address.toLowerCase();
+
+        if (mc.getCurrentServerEntry() != null) {
+            return mc.getCurrentServerEntry().address.toLowerCase();
+        }
+
         return "singleplayer";
     }
 
@@ -308,7 +360,8 @@ public class BapeHackClient implements ClientModInitializer {
 
     private static void sendLook(ClientPlayerEntity p, float yaw, float pitch) {
         p.networkHandler.sendPacket(new PlayerMoveC2SPacket.LookAndOnGround(
-                yaw, pitch, p.isOnGround(), p.horizontalCollision));
+                yaw, pitch, p.isOnGround(), p.horizontalCollision
+        ));
     }
 
     private static void autoDripstoneTick(MinecraftClient client) {
@@ -327,13 +380,17 @@ public class BapeHackClient implements ClientModInitializer {
 
             BlockPos hitPos = hit.getBlockPos();
             BlockState hitState = client.world.getBlockState(hitPos);
+
             BlockPos trap;
             BlockHitResult placeHit;
+
             if (hitState.getBlock() instanceof TrapdoorBlock) {
                 trap = hitPos;
+
                 placeHit = new BlockHitResult(
                         new Vec3d(trap.getX() + 0.5, trap.getY(), trap.getZ() + 0.5),
-                        Direction.DOWN, trap, false);
+                        Direction.DOWN, trap, false
+                );
             } else {
                 BlockPos placed = hitState.isReplaceable() ? hitPos : hitPos.offset(hit.getSide());
                 trap = placed.up();
@@ -341,13 +398,16 @@ public class BapeHackClient implements ClientModInitializer {
             }
 
             BlockState ts = client.world.getBlockState(trap);
+
             boolean valid = ts.getBlock() instanceof TrapdoorBlock
                     && !ts.isOf(Blocks.IRON_TRAPDOOR)
                     && ts.get(TrapdoorBlock.HALF) == BlockHalf.BOTTOM;
+
             if (!valid) {
                 dripLast = null;
                 return;
             }
+
             if (trap.equals(dripLast)) return;
 
             dripTrap = trap;
@@ -362,16 +422,22 @@ public class BapeHackClient implements ClientModInitializer {
         if (!autoDripstoneEnabled || player == null || client.world == null
                 || client.interactionManager == null || client.currentScreen != null
                 || player.isSneaking()) {
-            if (player != null && dripStage >= 3) sendLook(player, player.getYaw(), player.getPitch());
+
+            if (player != null && dripStage >= 3) {
+                sendLook(player, player.getYaw(), player.getPitch());
+            }
+
             dripTrap = null;
             dripStage = 0;
             return;
         }
+
         if (--dripTimer > 0) return;
 
         BlockHitResult onTrap = new BlockHitResult(
                 new Vec3d(dripTrap.getX() + 0.5, dripTrap.getY() + 0.5, dripTrap.getZ() + 0.5),
-                Direction.UP, dripTrap, false);
+                Direction.UP, dripTrap, false
+        );
 
         switch (dripStage) {
             case 0 -> {
@@ -380,23 +446,32 @@ public class BapeHackClient implements ClientModInitializer {
                 dripStage = 1;
                 dripTimer = getDripDelay();
             }
+
             case 1 -> {
                 Vec3d eye = player.getEyePos();
+
                 double dx = dripTrap.getX() + 0.5 - eye.x;
                 double dy = dripTrap.getY() + 0.5 - eye.y;
                 double dz = dripTrap.getZ() + 0.5 - eye.z;
+
                 float yaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
-                float pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)));
+                float pitch = (float) -Math.toDegrees(
+                        Math.atan2(dy, Math.sqrt(dx * dx + dz * dz))
+                );
+
                 sendLook(player, yaw, pitch);
-                client.interactionManager.interactBlock(player, Hand.MAIN_HAND, onTrap); // otworz
+                client.interactionManager.interactBlock(player, Hand.MAIN_HAND, onTrap);
+
                 dripStage = 2;
                 dripTimer = getDripDelay();
             }
+
             case 2 -> {
-                client.interactionManager.interactBlock(player, Hand.MAIN_HAND, onTrap); // zamknij
+                client.interactionManager.interactBlock(player, Hand.MAIN_HAND, onTrap);
                 dripStage = 3;
                 dripTimer = getDripDelay();
             }
+
             default -> {
                 sendLook(player, player.getYaw(), player.getPitch());
                 dripTrap = null;
@@ -413,51 +488,62 @@ public class BapeHackClient implements ClientModInitializer {
             allTrails.clear();
             return;
         }
+
         long now = Util.getMeasuringTimeMs();
+
         allTrails.removeIf(t -> now - t.start > pearlDuration * 1000L);
 
         Set<Integer> seen = new HashSet<>();
+
         for (Entity e : client.world.getEntities()) {
             if (!(e instanceof EnderPearlEntity)) continue;
+
             seen.add(e.getId());
+
             Trail t = activeTrails.computeIfAbsent(e.getId(), k -> {
                 Trail nt = new Trail();
                 allTrails.add(nt);
                 return nt;
             });
+
             t.pts.add(e.getPos());
         }
-        activeTrails.keySet().retainAll(seen);
-    }
 
-    public static int pearlRgb() {
-        return MathHelper.hsvToRgb(pearlH, pearlS, pearlV);
+        activeTrails.keySet().retainAll(seen);
     }
 
     private static void renderTrails(WorldRenderContext ctx) {
         if (!pearlTrackerEnabled || allTrails.isEmpty()) return;
+
         MatrixStack ms = ctx.matrixStack();
         VertexConsumerProvider vcp = ctx.consumers();
+
         if (ms == null || vcp == null) return;
 
         Vec3d cam = ctx.camera().getPos();
+
         RenderLayer layer = RenderLayer.getDebugQuads();
         VertexConsumer vc = vcp.getBuffer(layer);
         Matrix4f m = ms.peek().getPositionMatrix();
 
-        int rgb = pearlRgb();
-        int r = (rgb >> 16) & 255, g = (rgb >> 8) & 255, b = rgb & 255;
-        int a = pearlA;
-        double hw = 0.012 * pearlThickness; // polowa szerokosci w blokach
+        int r = (pearlColor >> 16) & 255;
+        int g = (pearlColor >> 8) & 255;
+        int b = pearlColor & 255;
+        int a = Math.max(4, (pearlColor >>> 24) & 255);
+
+        double hw = 0.012 * pearlThickness;
 
         for (Trail t : allTrails) {
             for (int i = 1; i < t.pts.size(); i++) {
                 Vec3d p0 = t.pts.get(i - 1).subtract(cam);
                 Vec3d p1 = t.pts.get(i).subtract(cam);
+
                 Vec3d d = p1.subtract(p0);
                 Vec3d mid = p0.add(p1).multiply(0.5);
                 Vec3d side = d.crossProduct(mid);
+
                 if (side.lengthSquared() < 1.0E-10) continue;
+
                 side = side.normalize().multiply(hw);
 
                 quadVertex(vc, m, p0.add(side), r, g, b, a);
@@ -466,10 +552,16 @@ public class BapeHackClient implements ClientModInitializer {
                 quadVertex(vc, m, p1.add(side), r, g, b, a);
             }
         }
-        if (vcp instanceof VertexConsumerProvider.Immediate imm) imm.draw(layer);
+
+        if (vcp instanceof VertexConsumerProvider.Immediate imm) {
+            imm.draw(layer);
+        }
     }
 
-    private static void quadVertex(VertexConsumer vc, Matrix4f m, Vec3d v, int r, int g, int b, int a) {
+    private static void quadVertex(
+            VertexConsumer vc, Matrix4f m, Vec3d v,
+            int r, int g, int b, int a
+    ) {
         vc.vertex(m, (float) v.x, (float) v.y, (float) v.z).color(r, g, b, a);
     }
 
@@ -478,7 +570,9 @@ public class BapeHackClient implements ClientModInitializer {
     // zwraca true, jesli klik zostal obsluzony przez mod (wtedy vanilla go nie dostaje)
     public static boolean armorHoverClick(Slot slot) {
         if (!armorHoverEnabled || slot == null) return false;
+
         MinecraftClient mc = MinecraftClient.getInstance();
+
         if (mc.player == null || mc.interactionManager == null) return false;
         if (!(mc.currentScreen instanceof InventoryScreen)) return false;
         if (!(mc.player.currentScreenHandler instanceof PlayerScreenHandler h)) return false;
@@ -486,9 +580,11 @@ public class BapeHackClient implements ClientModInitializer {
         if (slot.inventory != mc.player.getInventory() || slot.getIndex() > 35) return false;
 
         ItemStack stack = slot.getStack();
+
         if (stack.isEmpty()) return false;
 
         EquipmentSlot es = mc.player.getPreferredEquipmentSlot(stack);
+
         int armorId = switch (es) {
             case HEAD -> 5;
             case CHEST -> 6;
@@ -496,12 +592,13 @@ public class BapeHackClient implements ClientModInitializer {
             case FEET -> 8;
             default -> -1;
         };
+
         if (armorId < 0 || !h.getSlot(armorId).hasStack()) return false;
 
-        // podnies nowa, poloz na slocie zbroi (stara trafia na kursor), oddaj stara w miejsce nowej
         mc.interactionManager.clickSlot(h.syncId, slot.id, 0, SlotActionType.PICKUP, mc.player);
         mc.interactionManager.clickSlot(h.syncId, armorId, 0, SlotActionType.PICKUP, mc.player);
         mc.interactionManager.clickSlot(h.syncId, slot.id, 0, SlotActionType.PICKUP, mc.player);
+
         return true;
     }
 
@@ -517,12 +614,13 @@ public class BapeHackClient implements ClientModInitializer {
             case 5 -> antyKostkaEnabled;
             case 6 -> pearlTrackerEnabled;
             case 7 -> armorHoverEnabled;
-            default -> false; // ClickGui nie ma stanu wl/wyl
+            default -> false;
         };
     }
 
     public static void toggle(int id) {
         boolean now = !isEnabled(id);
+
         switch (id) {
             case 0 -> hideEntityEnabled = now;
             case 1 -> antyItemFrameEnabled = now;
@@ -532,11 +630,17 @@ public class BapeHackClient implements ClientModInitializer {
             case 5 -> antyKostkaEnabled = now;
             case 6 -> pearlTrackerEnabled = now;
             case 7 -> armorHoverEnabled = now;
-            default -> { return; }
+            default -> {
+                return;
+            }
         }
+
         if (id >= 0 && id < MODULE_NAMES.length) {
             notices.add(new Notice(MODULE_NAMES[id], now, Util.getMeasuringTimeMs()));
-            if (notices.size() > 8) notices.remove(0);
+
+            if (notices.size() > 8) {
+                notices.remove(0);
+            }
         }
     }
 
@@ -548,22 +652,30 @@ public class BapeHackClient implements ClientModInitializer {
 
     private static void renderNotice(DrawContext ctx) {
         if (notices.isEmpty()) return;
+
         MinecraftClient mc = MinecraftClient.getInstance();
+
         if (mc.player == null || mc.options.hudHidden) return;
 
         long now = Util.getMeasuringTimeMs();
+
         notices.removeIf(n -> now - n.start >= NOTICE_HOLD_MS + NOTICE_FADE_MS);
 
         int baseY = ctx.getScaledWindowHeight() - 72;
         int count = notices.size();
+
         for (int i = 0; i < count; i++) {
             Notice n = notices.get(i);
             long age = now - n.start;
 
             int a = 255;
+
             if (age > NOTICE_HOLD_MS) {
-                a = (int) (255 * (1.0f - (age - NOTICE_HOLD_MS) / (float) NOTICE_FADE_MS));
+                a = (int) (255 * (
+                        1.0f - (age - NOTICE_HOLD_MS) / (float) NOTICE_FADE_MS
+                ));
             }
+
             if (a < 12) continue;
 
             int white = (a << 24) | 0xFFFFFF;
@@ -571,12 +683,19 @@ public class BapeHackClient implements ClientModInitializer {
 
             String left = n.name + " - ";
             String right = n.on ? "ON" : "OFF";
+
             int total = mc.textRenderer.getWidth(left) + mc.textRenderer.getWidth(right);
             int x = (ctx.getScaledWindowWidth() - total) / 2;
             int y = baseY - (count - 1 - i) * 11;
 
             ctx.drawTextWithShadow(mc.textRenderer, left, x, y, white);
-            ctx.drawTextWithShadow(mc.textRenderer, right, x + mc.textRenderer.getWidth(left), y, state);
+            ctx.drawTextWithShadow(
+                    mc.textRenderer,
+                    right,
+                    x + mc.textRenderer.getWidth(left),
+                    y,
+                    state
+            );
         }
     }
 
@@ -584,6 +703,7 @@ public class BapeHackClient implements ClientModInitializer {
 
     private static boolean holdsWeapon() {
         MinecraftClient mc = MinecraftClient.getInstance();
+
         return mc.player != null
                 && (mc.player.getMainHandStack().isIn(ItemTags.SWORDS)
                 || mc.player.getMainHandStack().isIn(ItemTags.AXES));
@@ -599,10 +719,15 @@ public class BapeHackClient implements ClientModInitializer {
                 && s.getBlock() instanceof net.minecraft.block.AbstractBannerBlock) {
             return true;
         }
+
         if (swingThroughEnabled && holdsWeapon()) {
-            return s.isOf(Blocks.COBWEB) || s.isOf(Blocks.SHORT_GRASS) || s.isOf(Blocks.TALL_GRASS)
-                    || s.isOf(Blocks.FERN) || s.isOf(Blocks.LARGE_FERN);
+            return s.isOf(Blocks.COBWEB)
+                    || s.isOf(Blocks.SHORT_GRASS)
+                    || s.isOf(Blocks.TALL_GRASS)
+                    || s.isOf(Blocks.FERN)
+                    || s.isOf(Blocks.LARGE_FERN);
         }
+
         return false;
     }
 
@@ -610,18 +735,23 @@ public class BapeHackClient implements ClientModInitializer {
 
     public static String protectNames(String s) {
         if (!nameProtectEnabled || s == null) return s;
+
         String hide = nameHide;
+
         if (hide.isEmpty() || s.length() < hide.length()) return s;
 
         MinecraftClient mc = MinecraftClient.getInstance();
+
         if (mc != null && mc.currentScreen instanceof BapeHackScreen) return s;
 
         Pattern p = namePattern;
+
         if (p == null || !hide.equals(patternFor)) {
             p = Pattern.compile(Pattern.quote(hide), Pattern.CASE_INSENSITIVE);
             namePattern = p;
             patternFor = hide;
         }
+
         return p.matcher(s).replaceAll(Matcher.quoteReplacement(nameReplace));
     }
 
@@ -633,35 +763,40 @@ public class BapeHackClient implements ClientModInitializer {
 
     public static void saveConfig() {
         Properties p = new Properties();
+
         p.setProperty("hideEntityEnabled", String.valueOf(hideEntityEnabled));
         p.setProperty("hideMinecarts", String.valueOf(hideMinecarts));
         p.setProperty("noMinecartHit", String.valueOf(noMinecartHit));
         p.setProperty("hidePaintings", String.valueOf(hidePaintings));
         p.setProperty("hideBanners", String.valueOf(hideBanners));
         p.setProperty("antyItemFrameEnabled", String.valueOf(antyItemFrameEnabled));
+
         p.setProperty("nameProtectEnabled", String.valueOf(nameProtectEnabled));
         p.setProperty("nameHide", nameHide);
         p.setProperty("nameReplace", nameReplace);
+
         p.setProperty("swingThroughEnabled", String.valueOf(swingThroughEnabled));
         p.setProperty("autoDripstoneEnabled", String.valueOf(autoDripstoneEnabled));
+
         p.setProperty("antyKostkaEnabled", String.valueOf(antyKostkaEnabled));
-        p.setProperty("antyKostkaInv", String.valueOf(antyKostkaInv));
-        p.setProperty("antyKostkaMin", String.valueOf(antyKostkaMin));
+
         p.setProperty("pearlTrackerEnabled", String.valueOf(pearlTrackerEnabled));
-        p.setProperty("pearlH", String.valueOf(pearlH));
-        p.setProperty("pearlS", String.valueOf(pearlS));
-        p.setProperty("pearlV", String.valueOf(pearlV));
-        p.setProperty("pearlA", String.valueOf(pearlA));
+        p.setProperty("pearlColor", String.format("%08X", pearlColor));
+        p.setProperty("guiColor", String.format("%08X", guiColor));
         p.setProperty("pearlThickness", String.valueOf(pearlThickness));
         p.setProperty("pearlDuration", String.valueOf(pearlDuration));
+
         p.setProperty("armorHoverEnabled", String.valueOf(armorHoverEnabled));
         p.setProperty("dripDelayDefault", String.valueOf(dripDelayDefault));
+
         for (Map.Entry<String, Integer> e : dripDelays.entrySet()) {
             p.setProperty("dripDelay." + e.getKey(), String.valueOf(e.getValue()));
         }
+
         for (int i = 0; i < binds.length; i++) {
             p.setProperty("bind" + i, String.valueOf(binds[i]));
         }
+
         try (OutputStream out = Files.newOutputStream(configPath())) {
             p.store(out, "BapeHack");
         } catch (IOException ignored) {
@@ -670,58 +805,110 @@ public class BapeHackClient implements ClientModInitializer {
 
     private static void loadConfig() {
         Path path = configPath();
+
         if (!Files.exists(path)) return;
+
         Properties p = new Properties();
+
         try (InputStream in = Files.newInputStream(path)) {
             p.load(in);
         } catch (IOException e) {
             return;
         }
-        hideEntityEnabled = Boolean.parseBoolean(p.getProperty("hideEntityEnabled",
-                p.getProperty("hideCartEnabled", "false")).trim());
+
+        hideEntityEnabled = Boolean.parseBoolean(p.getProperty(
+                "hideEntityEnabled",
+                p.getProperty("hideCartEnabled", "false")
+        ).trim());
+
         hideMinecarts = Boolean.parseBoolean(p.getProperty("hideMinecarts", "false").trim());
         noMinecartHit = Boolean.parseBoolean(p.getProperty("noMinecartHit", "false").trim());
         hidePaintings = Boolean.parseBoolean(p.getProperty("hidePaintings", "false").trim());
         hideBanners = Boolean.parseBoolean(p.getProperty("hideBanners", "false").trim());
-        antyItemFrameEnabled = Boolean.parseBoolean(p.getProperty("antyItemFrameEnabled", "false").trim());
-        nameProtectEnabled = Boolean.parseBoolean(p.getProperty("nameProtectEnabled", "false").trim());
+
+        antyItemFrameEnabled = Boolean.parseBoolean(
+                p.getProperty("antyItemFrameEnabled", "false").trim()
+        );
+
+        nameProtectEnabled = Boolean.parseBoolean(
+                p.getProperty("nameProtectEnabled", "false").trim()
+        );
+
         nameHide = p.getProperty("nameHide", "");
         nameReplace = p.getProperty("nameReplace", "");
-        swingThroughEnabled = Boolean.parseBoolean(p.getProperty("swingThroughEnabled", "false").trim());
-        autoDripstoneEnabled = Boolean.parseBoolean(p.getProperty("autoDripstoneEnabled", "false").trim());
-        antyKostkaEnabled = Boolean.parseBoolean(p.getProperty("antyKostkaEnabled", "false").trim());
+
+        swingThroughEnabled = Boolean.parseBoolean(
+                p.getProperty("swingThroughEnabled", "false").trim()
+        );
+
+        autoDripstoneEnabled = Boolean.parseBoolean(
+                p.getProperty("autoDripstoneEnabled", "false").trim()
+        );
+
+        antyKostkaEnabled = Boolean.parseBoolean(
+                p.getProperty("antyKostkaEnabled", "false").trim()
+        );
+
         try {
-            dripDelayDefault = Math.max(1, Math.min(20, Integer.parseInt(p.getProperty("dripDelayDefault", "2").trim())));
+            dripDelayDefault = Math.max(
+                    1,
+                    Math.min(20, Integer.parseInt(
+                            p.getProperty("dripDelayDefault", "2").trim()
+                    ))
+            );
         } catch (NumberFormatException ignored) {
         }
+
         for (String key : p.stringPropertyNames()) {
             if (key.startsWith("dripDelay.")) {
                 try {
-                    dripDelays.put(key.substring("dripDelay.".length()),
-                            Math.max(1, Math.min(20, Integer.parseInt(p.getProperty(key).trim()))));
+                    dripDelays.put(
+                            key.substring("dripDelay.".length()),
+                            Math.max(1, Math.min(20, Integer.parseInt(p.getProperty(key).trim())))
+                    );
                 } catch (NumberFormatException ignored) {
                 }
             }
         }
-        antyKostkaInv = Boolean.parseBoolean(p.getProperty("antyKostkaInv", "false").trim());
+
+        pearlTrackerEnabled = Boolean.parseBoolean(
+                p.getProperty("pearlTrackerEnabled", "false").trim()
+        );
+
         try {
-            antyKostkaMin = Math.max(2, Math.min(9, Integer.parseInt(p.getProperty("antyKostkaMin", "2").trim())));
+            pearlColor = (int) Long.parseLong(
+                    p.getProperty("pearlColor", "C8FF1A1A").trim(), 16
+            );
+
+            guiColor = (int) Long.parseLong(
+                    p.getProperty("guiColor", "FF00EAFF").trim(), 16
+            );
+
+            pearlThickness = Math.max(
+                    1f,
+                    Math.min(9f, Float.parseFloat(
+                            p.getProperty("pearlThickness", "3").trim()
+                    ))
+            );
+
+            pearlDuration = Math.max(
+                    1f,
+                    Math.min(120f, Float.parseFloat(
+                            p.getProperty("pearlDuration", "15").trim()
+                    ))
+            );
         } catch (NumberFormatException ignored) {
         }
-        pearlTrackerEnabled = Boolean.parseBoolean(p.getProperty("pearlTrackerEnabled", "false").trim());
-        try {
-            pearlH = Float.parseFloat(p.getProperty("pearlH", "0").trim());
-            pearlS = Float.parseFloat(p.getProperty("pearlS", "0.9").trim());
-            pearlV = Float.parseFloat(p.getProperty("pearlV", "1").trim());
-            pearlA = Math.max(4, Math.min(255, Integer.parseInt(p.getProperty("pearlA", "200").trim())));
-            pearlThickness = Math.max(1, Math.min(9, Integer.parseInt(p.getProperty("pearlThickness", "3").trim())));
-            pearlDuration = Math.max(1, Math.min(120, Integer.parseInt(p.getProperty("pearlDuration", "15").trim())));
-        } catch (NumberFormatException ignored) {
-        }
-        armorHoverEnabled = Boolean.parseBoolean(p.getProperty("armorHoverEnabled", "false").trim());
+
+        armorHoverEnabled = Boolean.parseBoolean(
+                p.getProperty("armorHoverEnabled", "false").trim()
+        );
+
         for (int i = 0; i < binds.length; i++) {
             try {
-                binds[i] = Integer.parseInt(p.getProperty("bind" + i, String.valueOf(binds[i])).trim());
+                binds[i] = Integer.parseInt(
+                        p.getProperty("bind" + i, String.valueOf(binds[i])).trim()
+                );
             } catch (NumberFormatException e) {
                 binds[i] = i == 8 ? GLFW.GLFW_KEY_RIGHT_CONTROL : -1;
             }
