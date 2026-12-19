@@ -9,7 +9,7 @@
     "GameRendererMixin",
     "RaycastContextMixin",
     "DecorationEntityMixin",
-    "BlockEntityRenderDispatcherMixin"
+    "BlockEntityRenderDispatcherMixin",
     "HandledScreenMixin"
   ],
   "injectors": {
