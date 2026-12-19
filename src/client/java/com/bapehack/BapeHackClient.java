@@ -19,6 +19,7 @@ import net.minecraft.block.enums.BlockHalf;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.ingame.HandledScreen;
+import net.minecraft.client.gui.screen.ingame.GenericContainerScreen;
 import net.minecraft.client.gui.screen.ingame.InventoryScreen;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.render.RenderLayer;
@@ -56,7 +57,6 @@ import org.lwjgl.glfw.GLFW;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -157,8 +157,6 @@ public class BapeHackClient implements ClientModInitializer {
     private static boolean zmParsedTarget = false;
     private static double zmParsedValue = Double.NaN;
 
-    private static Field zmFocusedField = null;
-    private static boolean zmFocusedFailed = false;
 
     private static final class Trail {
         final List<Vec3d> pts = new ArrayList<>();
@@ -308,7 +306,6 @@ public class BapeHackClient implements ClientModInitializer {
         return !Double.isNaN(v) && v >= 0 && v >= req;
     }
 
-    /** Sprawdza, czy stack to zmianka, i (raz na stack) czyta z lore wylacznie dodatkowe obrazenia. */
     private static boolean zmInspect(ItemStack st) {
         if (st.isEmpty()) return false;
         if (st == zmParsedRef) return zmParsedTarget;
@@ -317,9 +314,7 @@ public class BapeHackClient implements ClientModInitializer {
         zmParsedTarget = false;
         zmParsedValue = Double.NaN;
 
-        if (st.getName().getString().toLowerCase(Locale.ROOT).contains("zaczaruj przedmiot")) {
-            zmParsedTarget = true;
-        }
+        boolean zmianka = st.getName().getString().toLowerCase(Locale.ROOT).contains("zaczaruj przedmiot");
 
         LoreComponent lore = st.get(DataComponentTypes.LORE);
 
@@ -327,12 +322,14 @@ public class BapeHackClient implements ClientModInitializer {
             for (Text line : lore.lines()) {
                 String l = line.getString().toLowerCase(Locale.ROOT);
 
-                if (l.contains("kliknij aby zaczarowa")) zmParsedTarget = true;
+                if (l.contains("kliknij aby zaczarowa")) zmianka = true;
 
                 if (Double.isNaN(zmParsedValue)) zmParsedValue = zmParseBonus(l);
             }
         }
 
+        // tylko "Zaczaruj przedmiot", i tylko gdy w lore jest linia o dodatkowych obrazeniach
+        zmParsedTarget = zmianka && !Double.isNaN(zmParsedValue);
         return zmParsedTarget;
     }
 
@@ -347,28 +344,27 @@ public class BapeHackClient implements ClientModInitializer {
         zmChatSerial++;
     }
 
-    private static Slot zmFocused(HandledScreen<?> hs) {
-        if (zmFocusedFailed) return null;
+    private static Slot zmFocused(MinecraftClient mc, HandledScreen<?> hs) {
+        int bgH = hs instanceof GenericContainerScreen g
+                ? 114 + g.getScreenHandler().getRows() * 18
+                : 166;
 
-        try {
-            if (zmFocusedField == null) {
-                String name = FabricLoader.getInstance().getMappingResolver().mapFieldName(
-                        "named",
-                        "net.minecraft.client.gui.screen.ingame.HandledScreen",
-                        "focusedSlot",
-                        "Lnet/minecraft/screen/slot/Slot;"
-                );
+        int left = (hs.width - 176) / 2;
+        int top = (hs.height - bgH) / 2;
 
-                Field f = HandledScreen.class.getDeclaredField(name);
-                f.setAccessible(true);
-                zmFocusedField = f;
+        double mx = mc.mouse.getX() * hs.width / (double) mc.getWindow().getWidth();
+        double my = mc.mouse.getY() * hs.height / (double) mc.getWindow().getHeight();
+
+        for (Slot s : hs.getScreenHandler().slots) {
+            if (!s.isEnabled()) continue;
+
+            if (mx >= left + s.x - 1 && mx < left + s.x + 17
+                    && my >= top + s.y - 1 && my < top + s.y + 17) {
+                return s;
             }
-
-            return (Slot) zmFocusedField.get(hs);
-        } catch (Throwable t) {
-            zmFocusedFailed = true;
-            return null;
         }
+
+        return null;
     }
 
     private static void zmReset() {
@@ -413,7 +409,7 @@ public class BapeHackClient implements ClientModInitializer {
             return;
         }
 
-        Slot f = zmFocused(hs);
+        Slot f = zmFocused(mc, hs);
         long now = Util.getMeasuringTimeMs();
         double req = zmiankaPercent;
 
