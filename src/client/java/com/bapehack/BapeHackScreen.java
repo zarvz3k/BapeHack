@@ -508,4 +508,196 @@ public class BapeHackScreen extends Screen {
         s.sf.accept(v);
     }
 
-    private void
+    private void dragPicker(double mx, double my) {
+        Hit h = dragHit;
+        if (h == null || pickSet == null) return;
+        switch (dragKind) {
+            case 6 -> {
+                pickS = (float) clamp01((mx - h.x) / (h.w - 1.0));
+                pickV = (float) (1.0 - clamp01((my - h.y) / (h.h - 1.0)));
+            }
+            case 7 -> pickH = (float) Math.min(0.999, clamp01((mx - h.x) / (h.w - 1.0)));
+            case 8 -> pickA = Math.max(4, (int) Math.round((1.0 - clamp01((my - h.y) / (h.h - 1.0))) * 255));
+            default -> { return; }
+        }
+        applyPick();
+    }
+
+    // ---------- wejscie ----------
+    @Override
+    public boolean mouseClicked(double mx, double my, int button) {
+        if (closing) return true;
+        commitEdit();
+
+        Hit hit = null;
+        for (int i = hits.size() - 1; i >= 0; i--) {
+            Hit h = hits.get(i);
+            if (in(mx, my, h.x, h.y, h.w, h.h)) { hit = h; break; }
+        }
+        if (bindingId >= 0 && !(hit != null && hit.kind == 1 && button == 2)) bindingId = -1;
+
+        if (hit == null) {
+            if (button == 1 && wantOpen) collapse();
+            return true;
+        }
+
+        if (hit.kind == 1) {
+            int id = hit.a;
+            if (button == 0) {
+                if (id == 8) this.close();
+                else BapeHackClient.toggle(id);
+            } else if (button == 1) {
+                if (hasSettings(id)) {
+                    if (openMod == id && wantOpen) {
+                        collapse();
+                    } else {
+                        openMod = id;
+                        wantOpen = true;
+                        openAnim = 0f;
+                        openColor = -1;
+                        pickSet = null;
+                    }
+                } else {
+                    shake[id] = Util.getMeasuringTimeMs();
+                }
+            } else if (button == 2) {
+                bindingId = id;
+            }
+            return true;
+        }
+
+        if (button != 0 || openMod < 0) return true;
+        List<Setting> list = settings.get(openMod);
+
+        switch (hit.kind) {
+            case 2 -> {
+                Setting s = list.get(hit.a);
+                s.sb.accept(!s.gb.getAsBoolean());
+            }
+            case 3 -> {
+                Setting s = list.get(hit.a);
+                dragKind = 3; dragHit = hit; dragSet = s;
+                sliderTo(s, hit, mx);
+            }
+            case 4 -> {
+                Setting s = list.get(hit.a);
+                startEdit(1, s, 0, String.format(Locale.ROOT, "%.1f", s.gf.get()));
+            }
+            case 5 -> {
+                Setting s = list.get(hit.a);
+                if (openColor == hit.a) {
+                    openColor = -1;
+                } else {
+                    openColor = hit.a;
+                    openPicker(s);
+                }
+            }
+            case 6, 7, 8 -> {
+                dragKind = hit.kind; dragHit = hit;
+                dragPicker(mx, my);
+            }
+            case 9 -> {
+                int rgb = MathHelper.hsvToRgb(pickH, pickS, pickV) & 0xFFFFFF;
+                int[] vals = {(rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, pickA};
+                startEdit(3, pickSet, hit.a, String.valueOf(vals[hit.a]));
+            }
+            case 10 -> {
+                Setting s = list.get(hit.a);
+                startEdit(2, s, 0, s.gs.get());
+            }
+            default -> { }
+        }
+        return true;
+    }
+
+    private void collapse() {
+        wantOpen = false;
+        openColor = -1;
+        editS = null;
+    }
+
+    @Override
+    public boolean mouseDragged(double mx, double my, int button, double dx, double dy) {
+        if (button == 0 && dragKind != 0) {
+            if (dragKind == 3 && dragSet != null) sliderTo(dragSet, dragHit, mx);
+            else dragPicker(mx, my);
+            return true;
+        }
+        return super.mouseDragged(mx, my, button, dx, dy);
+    }
+
+    @Override
+    public boolean mouseReleased(double mx, double my, int button) {
+        dragKind = 0;
+        dragHit = null;
+        dragSet = null;
+        return super.mouseReleased(mx, my, button);
+    }
+
+    @Override
+    public boolean charTyped(char chr, int modifiers) {
+        if (editS == null) return super.charTyped(chr, modifiers);
+        if (editKind == 1) {
+            if ((Character.isDigit(chr) || chr == '.' || chr == ',') && buf.length() < 6) buf.append(chr);
+        } else if (editKind == 3) {
+            if (Character.isDigit(chr) && buf.length() < 3) buf.append(chr);
+        } else if (chr >= 32 && buf.length() < editS.maxLen) {
+            buf.append(chr);
+            editS.ss.accept(buf.toString());
+        }
+        return true;
+    }
+
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (editS != null) {
+            if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
+                commitEdit();
+            } else if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+                editS = null;
+            } else if (keyCode == GLFW.GLFW_KEY_BACKSPACE && buf.length() > 0) {
+                buf.setLength(buf.length() - 1);
+                if (editKind == 2) editS.ss.accept(buf.toString());
+            }
+            return true;
+        }
+
+        if (bindingId >= 0) {
+            if (keyCode != GLFW.GLFW_KEY_ESCAPE) {
+                if (keyCode == GLFW.GLFW_KEY_DELETE || keyCode == GLFW.GLFW_KEY_BACKSPACE) {
+                    BapeHackClient.binds[bindingId] = bindingId == 8 ? GLFW.GLFW_KEY_RIGHT_CONTROL : -1;
+                } else {
+                    BapeHackClient.binds[bindingId] = keyCode;
+                }
+                flashId = bindingId;
+                flashUntil = Util.getMeasuringTimeMs() + 1200;
+            }
+            bindingId = -1;
+            return true;
+        }
+        if (keyCode == BapeHackClient.binds[8]) {
+            this.close();
+            return true;
+        }
+        return super.keyPressed(keyCode, scanCode, modifiers);
+    }
+
+    @Override
+    public void close() {
+        if (!closing) {
+            closing = true;
+            animStart = Util.getMeasuringTimeMs();
+            editS = null;
+        }
+    }
+
+    @Override
+    public void removed() {
+        BapeHackClient.saveConfig();
+    }
+
+    @Override
+    public boolean shouldPause() {
+        return false;
+    }
+}
