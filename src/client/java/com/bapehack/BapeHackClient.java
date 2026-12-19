@@ -6,10 +6,12 @@ import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
+import net.minecraft.block.DecoratedPotBlock;
 import net.minecraft.block.TrapdoorBlock;
 import net.minecraft.block.enums.BlockHalf;
 import net.minecraft.client.MinecraftClient;
@@ -64,13 +66,15 @@ import java.util.regex.Pattern;
 
 public class BapeHackClient implements ClientModInitializer {
 
-    // moduly: 0 HideEntity, 1 AntyItemFrame, 2 NameProtect, 3 SwingThrough, 4 AutoDripstone, 5 AntyKostka, 6 PearlTracker, 7 ArmorHover
+    // moduly: 0 HideEntity, 1 AntySteal, 2 NameProtect, 3 SwingThrough, 4 AutoDripstone, 5 AntyKostka, 6 PearlTracker, 7 ArmorHover, 8 ClickGui
     public static final String[] MODULE_NAMES = {
-            "HideEntity", "AntyItemFrame", "NameProtect", "SwingThrough",
-            "AutoDripstone", "AntyKostka", "PearlTracker", "ArmorHover"
+            "HideEntity", "AntySteal", "NameProtect", "SwingThrough",
+            "AutoDripstone", "AntyKostka", "PearlTracker", "ArmorHover", "ClickGui"
     };
-    public static final int[] binds = {-1, -1, -1, -1, -1, -1, -1, -1}; // kod klawisza GLFW, -1 = brak
-    private static final boolean[] prevDown = new boolean[8];
+    public static final int[] binds = {
+            -1, -1, -1, -1, -1, -1, -1, -1, GLFW.GLFW_KEY_RIGHT_CONTROL
+    }; // kod klawisza GLFW, -1 = brak
+    private static final boolean[] prevDown = new boolean[9];
     private static boolean prevMenuDown = false;
 
     // modul HideEntity
@@ -80,7 +84,7 @@ public class BapeHackClient implements ClientModInitializer {
     public static boolean hidePaintings = false;
     public static boolean hideBanners = false;
 
-    // modul AntyItemFrame
+    // modul AntySteal (zachowana nazwa pola dla kompatybilnosci configu)
     public static boolean antyItemFrameEnabled = false;
 
     // modul NameProtect
@@ -150,8 +154,9 @@ public class BapeHackClient implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             long handle = client.getWindow().getHandle();
 
-            // menu: RightControl jako wlasny bind (poza Keybinds)
-            boolean menuDown = InputUtil.isKeyPressed(handle, GLFW.GLFW_KEY_RIGHT_CONTROL);
+            // menu: klawisz z modulu ClickGui (wlasny bind, poza Keybinds)
+            int menuKey = binds[8] >= 0 ? binds[8] : GLFW.GLFW_KEY_RIGHT_CONTROL;
+            boolean menuDown = InputUtil.isKeyPressed(handle, menuKey);
             if (menuDown && !prevMenuDown && client.currentScreen == null && client.player != null) {
                 client.setScreen(new BapeHackScreen());
             }
@@ -159,6 +164,7 @@ public class BapeHackClient implements ClientModInitializer {
 
             // wlasne bindy modulow
             for (int i = 0; i < binds.length; i++) {
+                if (i == 8) continue; // ClickGui obsluguje menu, nie jest przelacznikiem
                 if (binds[i] < 0) {
                     prevDown[i] = false;
                     continue;
@@ -178,11 +184,21 @@ public class BapeHackClient implements ClientModInitializer {
         HudRenderCallback.EVENT.register((ctx, tickCounter) -> renderNotice(ctx));
         WorldRenderEvents.LAST.register(BapeHackClient::renderTrails);
 
-        // AntyItemFrame: nie mozna wlozyc przedmiotu do pustej ramki
+        // AntySteal: nie mozna wlozyc przedmiotu do pustej ramki
         UseEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
             if (!antyItemFrameEnabled || !world.isClient()) return ActionResult.PASS;
             if (entity instanceof ItemFrameEntity frame
                     && frame.getHeldItemStack().isEmpty()
+                    && !player.getStackInHand(hand).isEmpty()) {
+                return ActionResult.FAIL;
+            }
+            return ActionResult.PASS;
+        });
+
+        // AntySteal: nie mozna wkladac przedmiotow do dzbankow (decorated pot)
+        UseBlockCallback.EVENT.register((player, world, hand, hit) -> {
+            if (!antyItemFrameEnabled || !world.isClient() || player.isSneaking()) return ActionResult.PASS;
+            if (world.getBlockState(hit.getBlockPos()).getBlock() instanceof DecoratedPotBlock
                     && !player.getStackInHand(hand).isEmpty()) {
                 return ActionResult.FAIL;
             }
@@ -501,7 +517,7 @@ public class BapeHackClient implements ClientModInitializer {
             case 5 -> antyKostkaEnabled;
             case 6 -> pearlTrackerEnabled;
             case 7 -> armorHoverEnabled;
-            default -> false;
+            default -> false; // ClickGui nie ma stanu wl/wyl
         };
     }
 
@@ -516,7 +532,7 @@ public class BapeHackClient implements ClientModInitializer {
             case 5 -> antyKostkaEnabled = now;
             case 6 -> pearlTrackerEnabled = now;
             case 7 -> armorHoverEnabled = now;
-            default -> { }
+            default -> { return; }
         }
         if (id >= 0 && id < MODULE_NAMES.length) {
             notices.add(new Notice(MODULE_NAMES[id], now, Util.getMeasuringTimeMs()));
@@ -705,9 +721,9 @@ public class BapeHackClient implements ClientModInitializer {
         armorHoverEnabled = Boolean.parseBoolean(p.getProperty("armorHoverEnabled", "false").trim());
         for (int i = 0; i < binds.length; i++) {
             try {
-                binds[i] = Integer.parseInt(p.getProperty("bind" + i, "-1").trim());
+                binds[i] = Integer.parseInt(p.getProperty("bind" + i, String.valueOf(binds[i])).trim());
             } catch (NumberFormatException e) {
-                binds[i] = -1;
+                binds[i] = i == 8 ? GLFW.GLFW_KEY_RIGHT_CONTROL : -1;
             }
         }
     }
