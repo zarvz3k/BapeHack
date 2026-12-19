@@ -750,13 +750,13 @@ public class BapeHackScreen extends Screen {
                             float tx = k == 0 ? x + 1.5f : x + half + 0.75f;
                             float tw2 = half - 2.25f;
                             boolean on = k == sel;
-                            boolean hv = k == 0 ? hovL : hovR;
+                            boolean hvk = k == 0 ? hovL : hovR;
 
                             if (on) {
                                 box(c, tx - 1.5f, by - 0.5f, tw2 + 3f, 17f, 7f, (0x1C << 24) | ac, ae);
                                 box(c, tx, by + 1.5f, tw2, 13f, 4.5f, (0x6A << 24) | ac, ae);
                                 outline(c, tx, by + 1.5f, tw2, 13f, 4.5f, (0xDC << 24) | ac, ae);
-                            } else if (hv) {
+                            } else if (hvk) {
                                 box(c, tx, by + 1.5f, tw2, 13f, 4.5f, 0x22FFFFFF, ae);
                             }
                         }
