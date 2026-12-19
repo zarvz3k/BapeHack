@@ -135,6 +135,8 @@ public class BapeHackClient implements ClientModInitializer {
     public static boolean autoZmiankaEnabled = false;
     public static int zmiankaMode = 0;           // 0 = Opis, 1 = Chat
     public static int zmiankaPercent = 0;        // 0-60
+    public static int zmiankaRate = 20;          // 1-20 klikniec na sekunde (20 = co tick)
+    private static long zmLastClick = 0;
 
     private enum ZmState { IDLE, READY, WAIT, DONE }
 
@@ -487,6 +489,9 @@ public class BapeHackClient implements ClientModInitializer {
             zmReset();
             return;
         }
+
+        if (now - zmLastClick < 1000L / Math.max(1, zmiankaRate)) return;
+        zmLastClick = now;
 
         zmClickedRef = st;
         zmSentSerial = zmChatSerial;
@@ -1058,6 +1063,7 @@ public class BapeHackClient implements ClientModInitializer {
         p.setProperty("autoZmiankaEnabled", String.valueOf(autoZmiankaEnabled));
         p.setProperty("zmiankaMode", String.valueOf(zmiankaMode));
         p.setProperty("zmiankaPercent", String.valueOf(zmiankaPercent));
+        p.setProperty("zmiankaRate", String.valueOf(zmiankaRate));
 
         for (Map.Entry<String, Integer> e : dripDelays.entrySet()) {
             p.setProperty("dripDelay." + e.getKey(), String.valueOf(e.getValue()));
@@ -1184,6 +1190,8 @@ public class BapeHackClient implements ClientModInitializer {
 
             zmiankaPercent = Math.max(0, Math.min(60,
                     Integer.parseInt(p.getProperty("zmiankaPercent", "0").trim())));
+            zmiankaRate = Math.max(1, Math.min(20,
+                    Integer.parseInt(p.getProperty("zmiankaRate", "20").trim())));
         } catch (NumberFormatException ignored) {
         }
 
