@@ -3,6 +3,8 @@ package com.bapehack;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.fabricmc.loader.api.FabricLoader;
@@ -13,9 +15,15 @@ import net.minecraft.block.enums.BlockHalf;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.network.ClientPlayerEntity;
+import net.minecraft.client.render.RenderLayer;
+import net.minecraft.client.render.VertexConsumer;
+import net.minecraft.client.render.VertexConsumerProvider;
 import net.minecraft.client.util.InputUtil;
+import net.minecraft.client.util.math.MatrixStack;
+import net.minecraft.entity.Entity;
 import net.minecraft.entity.decoration.ItemFrameEntity;
 import net.minecraft.entity.decoration.painting.PaintingEntity;
+import net.minecraft.entity.projectile.thrown.EnderPearlEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.network.packet.c2s.play.PlayerMoveC2SPacket;
@@ -30,7 +38,9 @@ import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
+import org.joml.Matrix4f;
 import org.lwjgl.glfw.GLFW;
 
 import java.io.IOException;
@@ -41,18 +51,20 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class BapeHackClient implements ClientModInitializer {
 
-    // moduly: 0 HideEntity, 1 AntyItemFrame, 2 NameProtect, 3 SwingThrough, 4 AutoDripstone, 5 AntyKostka
-    public static final String[] MODULE_NAMES = {"HideEntity", "AntyItemFrame", "NameProtect", "SwingThrough", "AutoDripstone", "AntyKostka"};
-    public static final int[] binds = {-1, -1, -1, -1, -1, -1};   // kod klawisza GLFW, -1 = brak
-    private static final boolean[] prevDown = new boolean[6];
+    // moduly: 0 HideEntity, 1 AntyItemFrame, 2 NameProtect, 3 SwingThrough, 4 AutoDripstone, 5 AntyKostka, 6 PearlTracker
+    public static final String[] MODULE_NAMES = {"HideEntity", "AntyItemFrame", "NameProtect", "SwingThrough", "AutoDripstone", "AntyKostka", "PearlTracker"};
+    public static final int[] binds = {-1, -1, -1, -1, -1, -1, -1};   // kod klawisza GLFW, -1 = brak
+    private static final boolean[] prevDown = new boolean[7];
     private static boolean prevMenuDown = false;
 
     // modul HideEntity
@@ -93,6 +105,19 @@ public class BapeHackClient implements ClientModInitializer {
     private static ItemStack[] hotbarSnap = null;
     public static boolean antyKostkaInv = false;   // dzialanie w ekwipunku
     public static int antyKostkaMin = 2;           // min. zmian slotow, zeby cofnac
+
+    // modul PearlTracker
+    public static boolean pearlTrackerEnabled = false;
+    public static float pearlH = 0.0f, pearlS = 0.9f, pearlV = 1.0f; // kolor HSV
+    public static int pearlA = 200;          // przezroczystosc 0-255
+    public static int pearlThickness = 3;    // 1-9
+    public static int pearlDuration = 15;    // sekundy
+    private static final class Trail {
+        final List<Vec3d> pts = new ArrayList<>();
+        final long start = Util.getMeasuringTimeMs();
+    }
+    private static final Map<Integer, Trail> activeTrails = new HashMap<>();
+    private static final List<Trail> allTrails = new ArrayList<>();
 
     // powiadomienie nad sercami: 0.5 s pelne + 0.5 s fade out
     private static final long NOTICE_HOLD_MS = 500;
@@ -138,9 +163,11 @@ public class BapeHackClient implements ClientModInitializer {
 
             autoDripstoneTick(client);
             antyKostkaTick(client);
+            pearlTick(client);
         });
 
         HudRenderCallback.EVENT.register((ctx, tickCounter) -> renderNotice(ctx));
+        WorldRenderEvents.LAST.register(BapeHackClient::renderTrails);
 
         // AntyItemFrame: nie mozna wlozyc przedmiotu do pustej ramki
         UseEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
@@ -353,6 +380,74 @@ public class BapeHackClient implements ClientModInitializer {
         }
     }
 
+    // ---------------- PearlTracker ----------------
+
+    private static void pearlTick(MinecraftClient client) {
+        if (!pearlTrackerEnabled || client.world == null) {
+            activeTrails.clear();
+            allTrails.clear();
+            return;
+        }
+        long now = Util.getMeasuringTimeMs();
+        allTrails.removeIf(t -> now - t.start > pearlDuration * 1000L);
+
+        Set<Integer> seen = new HashSet<>();
+        for (Entity e : client.world.getEntities()) {
+            if (!(e instanceof EnderPearlEntity)) continue;
+            seen.add(e.getId());
+            Trail t = activeTrails.computeIfAbsent(e.getId(), k -> {
+                Trail nt = new Trail();
+                allTrails.add(nt);
+                return nt;
+            });
+            t.pts.add(e.getPos());
+        }
+        activeTrails.keySet().retainAll(seen);
+    }
+
+    public static int pearlRgb() {
+        return MathHelper.hsvToRgb(pearlH, pearlS, pearlV);
+    }
+
+    private static void renderTrails(WorldRenderContext ctx) {
+        if (!pearlTrackerEnabled || allTrails.isEmpty()) return;
+        MatrixStack ms = ctx.matrixStack();
+        VertexConsumerProvider vcp = ctx.consumers();
+        if (ms == null || vcp == null) return;
+
+        Vec3d cam = ctx.camera().getPos();
+        RenderLayer layer = RenderLayer.getDebugQuads();
+        VertexConsumer vc = vcp.getBuffer(layer);
+        Matrix4f m = ms.peek().getPositionMatrix();
+
+        int rgb = pearlRgb();
+        int r = (rgb >> 16) & 255, g = (rgb >> 8) & 255, b = rgb & 255;
+        int a = pearlA;
+        double hw = 0.012 * pearlThickness; // polowa szerokosci w blokach
+
+        for (Trail t : allTrails) {
+            for (int i = 1; i < t.pts.size(); i++) {
+                Vec3d p0 = t.pts.get(i - 1).subtract(cam);
+                Vec3d p1 = t.pts.get(i).subtract(cam);
+                Vec3d d = p1.subtract(p0);
+                Vec3d mid = p0.add(p1).multiply(0.5);
+                Vec3d side = d.crossProduct(mid);
+                if (side.lengthSquared() < 1.0E-10) continue;
+                side = side.normalize().multiply(hw);
+
+                quadVertex(vc, m, p0.add(side), r, g, b, a);
+                quadVertex(vc, m, p0.subtract(side), r, g, b, a);
+                quadVertex(vc, m, p1.subtract(side), r, g, b, a);
+                quadVertex(vc, m, p1.add(side), r, g, b, a);
+            }
+        }
+        if (vcp instanceof VertexConsumerProvider.Immediate imm) imm.draw(layer);
+    }
+
+    private static void quadVertex(VertexConsumer vc, Matrix4f m, Vec3d v, int r, int g, int b, int a) {
+        vc.vertex(m, (float) v.x, (float) v.y, (float) v.z).color(r, g, b, a);
+    }
+
     // ---------------- moduly ----------------
 
     public static boolean isEnabled(int id) {
@@ -362,7 +457,9 @@ public class BapeHackClient implements ClientModInitializer {
             case 2 -> nameProtectEnabled;
             case 3 -> swingThroughEnabled;
             case 4 -> autoDripstoneEnabled;
-            default -> antyKostkaEnabled;
+            case 5 -> antyKostkaEnabled;
+            case 6 -> pearlTrackerEnabled;
+            default -> pearlTrackerEnabled;
         };
     }
 
@@ -374,7 +471,9 @@ public class BapeHackClient implements ClientModInitializer {
             case 2 -> nameProtectEnabled = now;
             case 3 -> swingThroughEnabled = now;
             case 4 -> autoDripstoneEnabled = now;
-            default -> antyKostkaEnabled = now;
+            case 5 -> antyKostkaEnabled = now;
+            case 6 -> pearlTrackerEnabled = now;
+            default -> pearlTrackerEnabled = now;
         }
         notices.add(new Notice(MODULE_NAMES[id], now, Util.getMeasuringTimeMs()));
         if (notices.size() > 8) notices.remove(0);
@@ -487,6 +586,13 @@ public class BapeHackClient implements ClientModInitializer {
         p.setProperty("antyKostkaEnabled", String.valueOf(antyKostkaEnabled));
         p.setProperty("antyKostkaInv", String.valueOf(antyKostkaInv));
         p.setProperty("antyKostkaMin", String.valueOf(antyKostkaMin));
+        p.setProperty("pearlTrackerEnabled", String.valueOf(pearlTrackerEnabled));
+        p.setProperty("pearlH", String.valueOf(pearlH));
+        p.setProperty("pearlS", String.valueOf(pearlS));
+        p.setProperty("pearlV", String.valueOf(pearlV));
+        p.setProperty("pearlA", String.valueOf(pearlA));
+        p.setProperty("pearlThickness", String.valueOf(pearlThickness));
+        p.setProperty("pearlDuration", String.valueOf(pearlDuration));
         p.setProperty("dripDelayDefault", String.valueOf(dripDelayDefault));
         for (Map.Entry<String, Integer> e : dripDelays.entrySet()) {
             p.setProperty("dripDelay." + e.getKey(), String.valueOf(e.getValue()));
@@ -538,6 +644,16 @@ public class BapeHackClient implements ClientModInitializer {
         antyKostkaInv = Boolean.parseBoolean(p.getProperty("antyKostkaInv", "false").trim());
         try {
             antyKostkaMin = Math.max(2, Math.min(9, Integer.parseInt(p.getProperty("antyKostkaMin", "2").trim())));
+        } catch (NumberFormatException ignored) {
+        }
+        pearlTrackerEnabled = Boolean.parseBoolean(p.getProperty("pearlTrackerEnabled", "false").trim());
+        try {
+            pearlH = Float.parseFloat(p.getProperty("pearlH", "0").trim());
+            pearlS = Float.parseFloat(p.getProperty("pearlS", "0.9").trim());
+            pearlV = Float.parseFloat(p.getProperty("pearlV", "1").trim());
+            pearlA = Math.max(4, Math.min(255, Integer.parseInt(p.getProperty("pearlA", "200").trim())));
+            pearlThickness = Math.max(1, Math.min(9, Integer.parseInt(p.getProperty("pearlThickness", "3").trim())));
+            pearlDuration = Math.max(1, Math.min(120, Integer.parseInt(p.getProperty("pearlDuration", "15").trim())));
         } catch (NumberFormatException ignored) {
         }
         for (int i = 0; i < binds.length; i++) {
