@@ -167,6 +167,7 @@ public class BapeHackScreen extends Screen {
         List<Setting> pt = settings.get(6);
         pt.add(Setting.slider("Grubość", 1, 9, 0.1f, () -> BapeHackClient.pearlThickness, v -> BapeHackClient.pearlThickness = v));
         pt.add(Setting.slider("Czas", 1, 120, 1, () -> BapeHackClient.pearlDuration, v -> BapeHackClient.pearlDuration = v));
+        pt.add(Setting.check("Znaczniki", () -> BapeHackClient.pearlMarkers, v -> BapeHackClient.pearlMarkers = v));
         pt.add(Setting.color("Kolor", true, () -> BapeHackClient.pearlColor, v -> BapeHackClient.pearlColor = v));
 
         List<Setting> cg = settings.get(8);
