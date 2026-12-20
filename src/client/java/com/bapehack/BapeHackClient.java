@@ -90,6 +90,8 @@ public class BapeHackClient implements ClientModInitializer {
     public static boolean hideBanners = false;
 
     public static boolean antyItemFrameEnabled = false;
+    public static boolean antyFrame = false;
+    public static boolean antyPot = false;
 
     public static boolean nameProtectEnabled = false;
     public static String nameHide = "";
@@ -232,7 +234,7 @@ public class BapeHackClient implements ClientModInitializer {
         WorldRenderEvents.LAST.register(BapeHackClient::renderTrails);
 
         UseEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
-            if (!antyItemFrameEnabled || !world.isClient()) return ActionResult.PASS;
+            if (!antyItemFrameEnabled || !antyFrame || !world.isClient()) return ActionResult.PASS;
 
             if (entity instanceof ItemFrameEntity frame
                     && frame.getHeldItemStack().isEmpty()
@@ -244,7 +246,7 @@ public class BapeHackClient implements ClientModInitializer {
         });
 
         UseBlockCallback.EVENT.register((player, world, hand, hit) -> {
-            if (!antyItemFrameEnabled || !world.isClient() || player.isSneaking()) {
+            if (!antyItemFrameEnabled || !antyPot || !world.isClient() || player.isSneaking()) {
                 return ActionResult.PASS;
             }
 
@@ -980,6 +982,8 @@ public class BapeHackClient implements ClientModInitializer {
         p.setProperty("hidePaintings", String.valueOf(hidePaintings));
         p.setProperty("hideBanners", String.valueOf(hideBanners));
         p.setProperty("antyItemFrameEnabled", String.valueOf(antyItemFrameEnabled));
+        p.setProperty("antyFrame", String.valueOf(antyFrame));
+        p.setProperty("antyPot", String.valueOf(antyPot));
 
         p.setProperty("nameProtectEnabled", String.valueOf(nameProtectEnabled));
         p.setProperty("nameHide", nameHide);
@@ -1050,6 +1054,8 @@ public class BapeHackClient implements ClientModInitializer {
         antyItemFrameEnabled = Boolean.parseBoolean(
                 p.getProperty("antyItemFrameEnabled", "false").trim()
         );
+        antyFrame = Boolean.parseBoolean(p.getProperty("antyFrame", "true").trim());
+        antyPot = Boolean.parseBoolean(p.getProperty("antyPot", "true").trim());
 
         nameProtectEnabled = Boolean.parseBoolean(
                 p.getProperty("nameProtectEnabled", "false").trim()
