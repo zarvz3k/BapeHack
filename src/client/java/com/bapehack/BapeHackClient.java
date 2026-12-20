@@ -1038,90 +1038,162 @@ public class BapeHackClient implements ClientModInitializer {
         }
     }
 
-    private static void pearlMarker(DrawContext ctx, MinecraftClient mc, Vec3d p, boolean big, float fade, int sw, int sh) {
-        double dx = p.x - pearlCam.x, dy = p.y - pearlCam.y, dz = p.z - pearlCam.z;
-        double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+private static final float MK_HD = 12f;              
+private static final float MK_K = MK_HD / 261f;     
+private static final float MK_HO = 199.4f, MK_R = 51f, MK_HI = 124.8f; 
+private static final float CH_HW = 36.5f, CH_DX = 115f, CH_DY = 167f; 
 
-        if (!big && dist < 6.0) return;
+private static float pcl(float v) { return v < 0f ? 0f : Math.min(1f, v); }
 
-        pearlV3.set((float) dx, (float) dy, (float) dz);
-        pearlCamInv.transform(pearlV3);
-        pearlV4.set(pearlV3.x, pearlV3.y, pearlV3.z, 1f);
-        pearlProj.transform(pearlV4);
+private static float segDist(float px, float py, float ax, float ay, float bx, float by) {
+    float abx = bx - ax, aby = by - ay;
+    float h = pcl(((px - ax) * abx + (py - ay) * aby) / (abx * abx + aby * aby));
+    float qx = px - ax - abx * h, qy = py - ay - aby * h;
+    return (float) Math.sqrt(qx * qx + qy * qy);
+}
 
-        boolean front = pearlV4.w > 0f;
-        float aw = Math.max(Math.abs(pearlV4.w), 1.0E-6f);
-        float x = (pearlV4.x / aw * 0.5f + 0.5f) * sw;
-        float y = (0.5f - pearlV4.y / aw * 0.5f) * sh;
+private static void pearlPx(DrawContext ctx, int px, int py, float cov, float t, float rim, int rgb, float fade) {
+    int a = (int) (255 * fade * cov);
+    if (a < 3) return;
 
-        int margin = 14;
-        int a = Math.max(0, Math.min(255, (int) (255 * fade)));
-        int col = (a << 24) | (pearlColor & 0xFFFFFF);
-        int shade = (a * 3 / 5) << 24;
-        int white = (a << 24) | 0xFFFFFF;
-        String label = (int) dist + "m";
+    float r0 = (rgb >> 16) & 255, g0 = (rgb >> 8) & 255, b0 = rgb & 255;
+    float k = 1f - 0.2f * t;           
+    float rm = rim * 0.8f;                  
+    float rr = r0 * k + (r0 - r0 * k) * rm;
+    float gg = g0 * k + (g0 - g0 * k) * rm;
+    float bb = b0 * k + (b0 - b0 * k) * rm;
 
-        if (front && x >= margin && x <= sw - margin && y >= margin && y <= sh - margin) {
-            int xi = Math.round(x), yi = Math.round(y);
-            int rad = big ? 4 : 2;
+    int col = (Math.min(a, 255) << 24) | ((int) rr << 16) | ((int) gg << 8) | (int) bb;
+    ctx.fill(px, py, px + 1, py + 1, col);
+}
 
-            pearlDiamond(ctx, xi, yi, rad + 1, shade);
-            pearlDiamond(ctx, xi, yi, rad, col);
-            ctx.drawCenteredTextWithShadow(mc.textRenderer, label, xi, yi - rad - 11, white);
-            return;
+private static void pearlDrawDiamond(DrawContext ctx, float cx, float cy, float gs, float fade) {
+    float sc = MK_K * gs;
+    int rgb = pearlColor & 0xFFFFFF;
+    float rad = 261f * sc + 2f;
+    int x0 = (int) Math.floor(cx - rad), x1 = (int) Math.ceil(cx + rad);
+    int y0 = (int) Math.floor(cy - rad), y1 = (int) Math.ceil(cy + rad);
+    float s2 = 0.70710678f;
+
+    for (int y = y0; y <= y1; y++) {
+        for (int x = x0; x <= x1; x++) {
+            float dx = x + 0.5f - cx, dy = y + 0.5f - cy;
+            float u = Math.abs((dx + dy) * s2 / sc), v = Math.abs((dy - dx) * s2 / sc);
+
+            float ax = u - (MK_HO - MK_R), ay = v - (MK_HO - MK_R);
+            float sdO = (float) Math.sqrt(Math.max(ax, 0f) * Math.max(ax, 0f) + Math.max(ay, 0f) * Math.max(ay, 0f))
+                    + Math.min(Math.max(ax, ay), 0f) - MK_R;
+
+            float bx = u - MK_HI, by = v - MK_HI;
+            float sdI = (float) Math.sqrt(Math.max(bx, 0f) * Math.max(bx, 0f) + Math.max(by, 0f) * Math.max(by, 0f))
+                    + Math.min(Math.max(bx, by), 0f);
+
+            float cov = pcl(0.5f - sdO * sc) * (1f - pcl(0.5f - sdI * sc));
+            if (cov <= 0f) continue;
+
+            float depth = Math.min(-sdO, sdI) * sc;
+            float rim = pcl(1f - depth / 1.2f);
+            float t = pcl(0.5f + 0.5f * (dx + dy) / (261f * sc));
+
+            pearlPx(ctx, x, y, cov, t, rim, rgb, fade);
         }
+    }
+}
 
-        float ddx = x - sw / 2f, ddy = y - sh / 2f;
+private static void pearlDrawChevron(DrawContext ctx, float cx, float cy, float ux, float uy, float gs, float fade) {
+    float sc = MK_K * gs;
+    int rgb = pearlColor & 0xFFFFFF;
+    float rad = 255f * sc + 2f;
+    int x0 = (int) Math.floor(cx - rad), x1 = (int) Math.ceil(cx + rad);
+    int y0 = (int) Math.floor(cy - rad), y1 = (int) Math.ceil(cy + rad);
 
-        if (Math.abs(ddx) < 1.0E-3f && Math.abs(ddy) < 1.0E-3f) ddy = 1f;
+    for (int y = y0; y <= y1; y++) {
+        for (int x = x0; x <= x1; x++) {
+            float dx = x + 0.5f - cx, dy = y + 0.5f - cy;
+            float lx = -(dx * ux + dy * uy) / sc;
+            float ly = Math.abs((-dx * uy + dy * ux) / sc);
 
-        float tx = (sw / 2f - margin) / Math.max(Math.abs(ddx), 1.0E-3f);
-        float ty = (sh / 2f - margin) / Math.max(Math.abs(ddy), 1.0E-3f);
-        float k = Math.min(tx, ty);
-        float ax = sw / 2f + ddx * k, ay = sh / 2f + ddy * k;
-        float len = (float) Math.sqrt(ddx * ddx + ddy * ddy);
-        float ux = ddx / len, uy = ddy / len;
+            float sd = segDist(lx, ly, -CH_DX, 0f, CH_DX, CH_DY) - CH_HW;
+            float cov = pcl(0.5f - sd * sc);
+            if (cov <= 0f) continue;
 
-        MatrixStack ms = ctx.getMatrices();
+            float rim = pcl(1f - (-sd * sc) / 1.2f);
+            float t = pcl((lx + 151.5f) / 303f);
+
+            pearlPx(ctx, x, y, cov, t, rim, rgb, fade);
+        }
+    }
+}
+
+private static void pearlMarker(DrawContext ctx, MinecraftClient mc, Vec3d p, float fade, int sw, int sh) {
+    double dx = p.x - pearlCam.x, dy = p.y - pearlCam.y, dz = p.z - pearlCam.z;
+    double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+
+    pearlV3.set((float) dx, (float) dy, (float) dz);
+    pearlCamInv.transform(pearlV3);
+    pearlV4.set(pearlV3.x, pearlV3.y, pearlV3.z, 1f);
+    pearlProj.transform(pearlV4);
+
+    boolean front = pearlV4.w > 0f;
+    float aw = Math.max(Math.abs(pearlV4.w), 1.0E-6f);
+    float x = (pearlV4.x / aw * 0.5f + 0.5f) * sw;
+    float y = (0.5f - pearlV4.y / aw * 0.5f) * sh;
+
+    int margin = 14;
+    int a = Math.max(0, Math.min(255, (int) (255 * fade)));
+    int white = (a << 24) | 0xFFFFFF;
+    String label = (int) dist + "m";
+
+    float gs = (float) mc.getWindow().getScaleFactor();
+    MatrixStack ms = ctx.getMatrices();
+
+    if (front && x >= margin && x <= sw - margin && y >= margin && y <= sh - margin) {
         ms.push();
-        ms.translate(ax, ay, 0f);
-        ms.multiply(RotationAxis.POSITIVE_Z.rotation((float) Math.atan2(ux, -uy)));
-
-        for (int r = -1; r < 10; r++) {
-            int hw = r / 2 + 1;
-            ctx.fill(-hw, -5 + r, hw + 1, -4 + r, shade);
-        }
-
-        for (int r = 0; r < 9; r++) {
-            int hw = r / 2;
-            ctx.fill(-hw, -4 + r, hw + 1, -3 + r, col);
-        }
-
+        ms.scale(1f / gs, 1f / gs, 1f);
+        pearlDrawDiamond(ctx, x * gs, y * gs, gs, fade);
         ms.pop();
 
-        ctx.drawCenteredTextWithShadow(mc.textRenderer, label, Math.round(ax - ux * 22f), Math.round(ay - uy * 14f) - 4, white);
+        ctx.drawCenteredTextWithShadow(mc.textRenderer, label, Math.round(x), Math.round(y - MK_HD - 11f), white);
+        return;
     }
 
-    private static void renderPearlMarkers(DrawContext ctx) {
-        if (!pearlTrackerEnabled || !pearlMarkers || allTrails.isEmpty() || pearlCam == null) return;
+    float ddx = x - sw / 2f, ddy = y - sh / 2f;
 
-        MinecraftClient mc = MinecraftClient.getInstance();
+    if (Math.abs(ddx) < 1.0E-3f && Math.abs(ddy) < 1.0E-3f) ddy = 1f;
 
-        if (mc.player == null || mc.options.hudHidden) return;
+    float tx = (sw / 2f - margin) / Math.max(Math.abs(ddx), 1.0E-3f);
+    float ty = (sh / 2f - margin) / Math.max(Math.abs(ddy), 1.0E-3f);
+    float k = Math.min(tx, ty);
+    float ax = sw / 2f + ddx * k, ay = sh / 2f + ddy * k;
+    float len = (float) Math.sqrt(ddx * ddx + ddy * ddy);
+    float ux = ddx / len, uy = ddy / len;
 
-        int sw = ctx.getScaledWindowWidth(), sh = ctx.getScaledWindowHeight();
-        long now = Util.getMeasuringTimeMs();
+    ms.push();
+    ms.scale(1f / gs, 1f / gs, 1f);
+    pearlDrawChevron(ctx, ax * gs, ay * gs, ux, uy, gs, fade);
+    ms.pop();
 
-        for (Trail t : allTrails) {
-            float fade = pearlFade(t, now);
+    ctx.drawCenteredTextWithShadow(mc.textRenderer, label, Math.round(ax - ux * 24f), Math.round(ay - uy * 16f) - 4, white);
+}
 
-            if (fade <= 0.02f) continue;
+private static void renderPearlMarkers(DrawContext ctx) {
+    if (!pearlTrackerEnabled || !pearlMarkers || allTrails.isEmpty() || pearlCam == null) return;
 
-            if (t.landing != null) pearlMarker(ctx, mc, t.landing, true, fade, sw, sh);
-            if (t.origin != null) pearlMarker(ctx, mc, t.origin, false, fade, sw, sh);
-        }
+    MinecraftClient mc = MinecraftClient.getInstance();
+
+    if (mc.player == null || mc.options.hudHidden) return;
+
+    int sw = ctx.getScaledWindowWidth(), sh = ctx.getScaledWindowHeight();
+    long now = Util.getMeasuringTimeMs();
+
+    for (Trail t : allTrails) {
+        float fade = pearlFade(t, now);
+
+        if (fade <= 0.02f) continue;
+
+        if (t.landing != null) pearlMarker(ctx, mc, t.landing, fade, sw, sh);
     }
-
+}
     public static boolean armorHoverClick(Slot slot) {
         if (!armorHoverEnabled || slot == null) return false;
 
