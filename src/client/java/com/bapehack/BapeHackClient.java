@@ -155,6 +155,19 @@ public class BapeHackClient implements ClientModInitializer {
     private static final class Trail {
         final List<Vec3d> pts = new ArrayList<>();
         final long start = Util.getMeasuringTimeMs();
+        Trail(Vec3d origin, Vec3d velocity) {
+            Vec3d pos = origin;
+            Vec3d vel = velocity;
+            pts.add(pos);
+            // Client-side vanilla-style projectile prediction; dense samples make a smooth ribbon.
+            for (int i = 0; i < 240; i++) {
+                Vec3d next = pos.add(vel);
+                pts.add(next);
+                pos = next;
+                vel = vel.multiply(0.99, 0.99, 0.99).add(0.0, -0.03, 0.0);
+                if (pos.y < -64.0) break;
+            }
+        }
     }
 
     private static final Map<Integer, Trail> activeTrails = new HashMap<>();
@@ -713,25 +726,19 @@ public class BapeHackClient implements ClientModInitializer {
         }
 
         long now = Util.getMeasuringTimeMs();
-
         allTrails.removeIf(t -> now - t.start > pearlDuration * 1000L);
 
         Set<Integer> seen = new HashSet<>();
-
         for (Entity e : client.world.getEntities()) {
-            if (!(e instanceof EnderPearlEntity)) continue;
-
+            if (!(e instanceof EnderPearlEntity pearl)) continue;
             seen.add(e.getId());
-
-            Trail t = activeTrails.computeIfAbsent(e.getId(), k -> {
-                Trail nt = new Trail();
-                allTrails.add(nt);
-                return nt;
-            });
-
-            t.pts.add(e.getPos());
+            if (!activeTrails.containsKey(e.getId())) {
+                Trail trail = new Trail(pearl.getPos(), pearl.getVelocity());
+                activeTrails.put(e.getId(), trail);
+                allTrails.add(trail);
+            }
         }
-
+        // Keep completed trajectories after the pearl entity disappears; duration controls expiry.
         activeTrails.keySet().retainAll(seen);
     }
 
