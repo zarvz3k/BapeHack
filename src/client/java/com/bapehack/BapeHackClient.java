@@ -18,8 +18,8 @@ import net.minecraft.block.TrapdoorBlock;
 import net.minecraft.block.enums.BlockHalf;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.screen.ingame.HandledScreen;
 import net.minecraft.client.gui.screen.ingame.GenericContainerScreen;
+import net.minecraft.client.gui.screen.ingame.HandledScreen;
 import net.minecraft.client.gui.screen.ingame.InventoryScreen;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.render.RenderLayer;
@@ -73,39 +73,33 @@ import java.util.regex.Pattern;
 
 public class BapeHackClient implements ClientModInitializer {
 
-    // moduly: 0 HideEntity, 1 AntySteal, 2 NameProtect, 3 SwingThrough, 4 AutoDripstone, 5 AntyKostka, 6 PearlTracker, 7 ArmorHover, 8 ClickGui, 9 AutoZmianka
     public static final String[] MODULE_NAMES = {
             "HideEntity", "AntySteal", "NameProtect", "SwingThrough",
             "AutoDripstone", "AntyKostka", "PearlTracker", "ArmorHover", "ClickGui", "AutoZmianka"
     };
     public static final int[] binds = {
             -1, -1, -1, -1, -1, -1, -1, -1, GLFW.GLFW_KEY_RIGHT_CONTROL, -1
-    }; // kod klawisza GLFW, -1 = brak
+    };
     private static final boolean[] prevDown = new boolean[10];
     private static boolean prevMenuDown = false;
 
-    // modul HideEntity
     public static boolean hideEntityEnabled = false;
     public static boolean hideMinecarts = false;
     public static boolean noMinecartHit = false;
     public static boolean hidePaintings = false;
     public static boolean hideBanners = false;
 
-    // modul AntySteal (zachowana nazwa pola dla kompatybilnosci configu)
     public static boolean antyItemFrameEnabled = false;
 
-    // modul NameProtect
     public static boolean nameProtectEnabled = false;
     public static String nameHide = "";
     public static String nameReplace = "";
     private static volatile Pattern namePattern;
     private static volatile String patternFor = "";
 
-    // modul SwingThrough
     public static boolean swingThroughEnabled = false;
     public static boolean swingScan = false;
 
-    // modul AutoDripstone
     public static boolean autoDripstoneEnabled = false;
     private static BlockPos dripTrap = null;
     private static int dripStage = 0;
@@ -113,36 +107,30 @@ public class BapeHackClient implements ClientModInitializer {
     private static BlockPos dripLast = null;
     private static BlockHitResult dripHit = null;
 
-    // opoznienie miedzy krokami (ticki), osobne dla kazdego serwera
     public static int dripDelayDefault = 2;
     public static final Map<String, Integer> dripDelays = new HashMap<>();
 
-    // modul AntyKostka
     public static boolean antyKostkaEnabled = false;
     private static ItemStack[] hotbarSnap = null;
-    private static final int ANTY_KOSTKA_MIN = 3; // zawsze 3 zmiany slotow
+    private static final int ANTY_KOSTKA_MIN = 3;
 
-    // modul PearlTracker
     public static boolean pearlTrackerEnabled = false;
-    public static int pearlColor = 0xC8FF1A1A;   // ARGB
-    public static float pearlThickness = 3;      // 1-9
-    public static float pearlDuration = 15;      // sekundy
+    public static int pearlColor = 0xC8FF1A1A;
+    public static float pearlThickness = 3;
+    public static float pearlDuration = 15;
 
-    // modul ClickGui
-    public static int guiColor = 0xFF00EAFF;     // kolor akcentu menu
+    public static int guiColor = 0xFF00EAFF;
 
-    // modul AutoZmianka
     public static boolean autoZmiankaEnabled = false;
-    public static int zmiankaMode = 0;           // 0 = Opis, 1 = Chat
-    public static int zmiankaPercent = 0;        // 0-60
-    public static int zmiankaRate = 20;          // 1-20 klikniec na sekunde (20 = co tick)
+    public static int zmiankaMode = 0;
+    public static int zmiankaPercent = 0;
+    public static int zmiankaRate = 20;
     private static long zmLastClick = 0;
 
     private enum ZmState { IDLE, READY, WAIT, DONE }
 
     private static final long ZM_TIMEOUT_MS = 2500;
 
-    // "Dodatkowe obrazenia 15%", "... -30%", "... +5,5%" (znak minus rowniez unicode)
     private static final Pattern ZM_BONUS = Pattern.compile(
             "dodatkowe\\s+obra[\\u017cz]enia\\s*:?\\s*([+\\-\\u2212\\u2013]?)\\s*(\\d+(?:[.,]\\d+)?)\\s*%");
 
@@ -154,11 +142,9 @@ public class BapeHackClient implements ClientModInitializer {
     private static int zmSentSerial = 0;
     private static double zmChatValue = Double.NaN;
 
-    // cache parsowania: lore czytamy tylko raz na kazdy nowy obiekt ItemStack
     private static ItemStack zmParsedRef = null;
     private static boolean zmParsedTarget = false;
     private static double zmParsedValue = Double.NaN;
-
 
     private static final class Trail {
         final List<Vec3d> pts = new ArrayList<>();
@@ -168,10 +154,8 @@ public class BapeHackClient implements ClientModInitializer {
     private static final Map<Integer, Trail> activeTrails = new HashMap<>();
     private static final List<Trail> allTrails = new ArrayList<>();
 
-    // modul ArmorHover
     public static boolean armorHoverEnabled = false;
 
-    // powiadomienie nad sercami: 0.5 s pelne + 0.5 s fade out
     private static final long NOTICE_HOLD_MS = 500;
     private static final long NOTICE_FADE_MS = 500;
 
@@ -196,7 +180,6 @@ public class BapeHackClient implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             long handle = client.getWindow().getHandle();
 
-            // menu: klawisz z modulu ClickGui (wlasny bind, poza Keybinds)
             int menuKey = binds[8] >= 0 ? binds[8] : GLFW.GLFW_KEY_RIGHT_CONTROL;
             boolean menuDown = InputUtil.isKeyPressed(handle, menuKey);
 
@@ -206,7 +189,6 @@ public class BapeHackClient implements ClientModInitializer {
 
             prevMenuDown = menuDown;
 
-            // wlasne bindy modulow
             for (int i = 0; i < binds.length; i++) {
                 if (i == 8) continue;
 
@@ -230,8 +212,6 @@ public class BapeHackClient implements ClientModInitializer {
             autoZmiankaTick(client);
         });
 
-        // AutoZmianka: dodatkowe wywolanie po kazdej klatce ekranu kontenera,
-        // zeby reakcja na odpowiedz serwera nie czekala na kolejny tick
         ScreenEvents.AFTER_INIT.register((client, screen, w, h) -> {
             if (screen instanceof HandledScreen<?>) {
                 ScreenEvents.afterRender(screen).register(
@@ -240,7 +220,6 @@ public class BapeHackClient implements ClientModInitializer {
             }
         });
 
-        // AutoZmianka: tryb Chat (tylko wiadomosci systemowe)
         ClientReceiveMessageEvents.GAME.register((msg, overlay) -> {
             if (!overlay) autoZmiankaChat(msg);
         });
@@ -248,7 +227,6 @@ public class BapeHackClient implements ClientModInitializer {
         HudRenderCallback.EVENT.register((ctx, tickCounter) -> renderNotice(ctx));
         WorldRenderEvents.LAST.register(BapeHackClient::renderTrails);
 
-        // AntySteal: nie mozna wlozyc przedmiotu do pustej ramki
         UseEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
             if (!antyItemFrameEnabled || !world.isClient()) return ActionResult.PASS;
 
@@ -261,7 +239,6 @@ public class BapeHackClient implements ClientModInitializer {
             return ActionResult.PASS;
         });
 
-        // AntySteal: nie mozna wkladac przedmiotow do dzbankow (decorated pot)
         UseBlockCallback.EVENT.register((player, world, hand, hit) -> {
             if (!antyItemFrameEnabled || !world.isClient() || player.isSneaking()) {
                 return ActionResult.PASS;
@@ -275,7 +252,6 @@ public class BapeHackClient implements ClientModInitializer {
             return ActionResult.PASS;
         });
 
-        // HideEntity: nie mozna niszczyc obrazow (atak jest blokowany)
         AttackEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
             if (hideEntityEnabled && hidePaintings && world.isClient()
                     && entity instanceof PaintingEntity) {
@@ -286,9 +262,6 @@ public class BapeHackClient implements ClientModInitializer {
         });
     }
 
-    // ---------------- AutoZmianka ----------------
-
-    /** Zwraca wartosc procentowa (ze znakiem) albo NaN, gdy w tekscie nie ma dodatkowych obrazen. */
     private static double zmParseBonus(String lower) {
         if (lower.indexOf('%') < 0) return Double.NaN;
 
@@ -303,7 +276,6 @@ public class BapeHackClient implements ClientModInitializer {
         }
     }
 
-    /** Wartosci ujemne nigdy nie spelniaja progu. */
     private static boolean zmSatisfied(double v, double req) {
         return !Double.isNaN(v) && v >= 0 && v >= req;
     }
@@ -330,12 +302,10 @@ public class BapeHackClient implements ClientModInitializer {
             }
         }
 
-        // tylko "Zaczaruj przedmiot", i tylko gdy w lore jest linia o dodatkowych obrazeniach
         zmParsedTarget = zmianka && !Double.isNaN(zmParsedValue);
         return zmParsedTarget;
     }
 
-    /** Wywolywane dla wiadomosci systemowych (ClientReceiveMessageEvents.GAME). */
     private static void autoZmiankaChat(Text msg) {
         if (zmState != ZmState.WAIT || zmiankaMode != 1) return;
 
@@ -390,11 +360,6 @@ public class BapeHackClient implements ClientModInitializer {
         p.sendMessage(Text.literal("§b[AutoZmianka] §cBrak odpowiedzi serwera - zatrzymano"), true);
     }
 
-    /**
-     * Maszyna stanow bez sztucznych opoznien: kolejny klik idzie dopiero, gdy serwer odesle nowy stan
-     * przedmiotu (tryb Opis) albo wiadomosc na czacie (tryb Chat). Po osiagnieciu progu nie wychodzi
-     * juz zaden klik.
-     */
     private static void autoZmiankaTick(MinecraftClient mc) {
         ClientPlayerEntity p = mc.player;
 
@@ -416,12 +381,10 @@ public class BapeHackClient implements ClientModInitializer {
         double req = zmiankaPercent;
 
         if (zmState == ZmState.IDLE) {
-            // kursor na zmiance -> start automatyczny (bez dodatkowego klawisza)
             if (f == null || !zmInspect(f.getStack())) return;
 
             zmSlotId = f.id;
 
-            // jezeli lore pokazuje juz wymagany wynik, nie klikamy ani razu
             if (zmSatisfied(zmParsedValue, req)) {
                 zmFinish(p, zmParsedValue);
                 return;
@@ -430,7 +393,6 @@ public class BapeHackClient implements ClientModInitializer {
             zmState = ZmState.READY;
             zmSince = now;
         } else if (f == null || f.id != zmSlotId) {
-            // kursor zjechal z przedmiotu -> bezpieczne zakonczenie
             zmReset();
             return;
         }
@@ -450,7 +412,6 @@ public class BapeHackClient implements ClientModInitializer {
                     got = true;
                 }
             } else {
-                // serwer podmienia ItemStack w slocie -> nowy obiekt = nowy wynik
                 ItemStack st = f.getStack();
 
                 if (!st.isEmpty() && st != zmClickedRef) {
@@ -477,7 +438,6 @@ public class BapeHackClient implements ClientModInitializer {
             zmSince = now;
         }
 
-        // READY: klik dopiero gdy slot jest przywrocony przez serwer, a kursor pusty
         ItemStack st = f.getStack();
 
         if (st.isEmpty() || !h.getCursorStack().isEmpty()) {
@@ -503,8 +463,6 @@ public class BapeHackClient implements ClientModInitializer {
         zmSince = now;
     }
 
-    // ---------------- AntyKostka ----------------
-
     private static void antyKostkaTick(MinecraftClient client) {
         ClientPlayerEntity p = client.player;
 
@@ -519,8 +477,6 @@ public class BapeHackClient implements ClientModInitializer {
             cur[i] = p.getInventory().getStack(i).copy();
         }
 
-        // AntyKostka dziala rowniez w ekwipunku i innych ekranach.
-        // Wyjatkiem jest tylko ekran ClickGUI.
         boolean screenBlocks = client.currentScreen instanceof BapeHackScreen;
 
         ScreenHandler h = p.currentScreenHandler;
@@ -546,7 +502,6 @@ public class BapeHackClient implements ClientModInitializer {
             return;
         }
 
-        // sprawdz, czy to permutacja i zaplanuj zamiany przywracajace stary uklad
         ItemStack[] w = cur.clone();
         int[][] swaps = new int[9][2];
         int n = 0;
@@ -577,7 +532,6 @@ public class BapeHackClient implements ClientModInitializer {
             n++;
         }
 
-        // id slotow hotbara w aktualnie otwartym ekranie
         int[] slotId = new int[9];
         Arrays.fill(slotId, -1);
 
@@ -607,8 +561,6 @@ public class BapeHackClient implements ClientModInitializer {
         }
     }
 
-    // ---------------- AutoDripstone ----------------
-
     public static String serverKey() {
         MinecraftClient mc = MinecraftClient.getInstance();
 
@@ -636,7 +588,6 @@ public class BapeHackClient implements ClientModInitializer {
     private static void autoDripstoneTick(MinecraftClient client) {
         ClientPlayerEntity player = client.player;
 
-        // --- wykrywanie: czy celujesz w miejsce pod dolnym trapdoorem ---
         if (dripTrap == null) {
             if (!autoDripstoneEnabled || player == null || client.world == null
                     || client.currentScreen != null || player.isSneaking()
@@ -687,7 +638,6 @@ public class BapeHackClient implements ClientModInitializer {
             return;
         }
 
-        // --- wykonywanie sekwencji ---
         if (!autoDripstoneEnabled || player == null || client.world == null
                 || client.interactionManager == null || client.currentScreen != null
                 || player.isSneaking()) {
@@ -748,8 +698,6 @@ public class BapeHackClient implements ClientModInitializer {
             }
         }
     }
-
-    // ---------------- PearlTracker ----------------
 
     private static void pearlTick(MinecraftClient client) {
         if (!pearlTrackerEnabled || client.world == null) {
@@ -834,9 +782,6 @@ public class BapeHackClient implements ClientModInitializer {
         vc.vertex(m, (float) v.x, (float) v.y, (float) v.z).color(r, g, b, a);
     }
 
-    // ---------------- ArmorHover ----------------
-
-    // zwraca true, jesli klik zostal obsluzony przez mod (wtedy vanilla go nie dostaje)
     public static boolean armorHoverClick(Slot slot) {
         if (!armorHoverEnabled || slot == null) return false;
 
@@ -870,8 +815,6 @@ public class BapeHackClient implements ClientModInitializer {
 
         return true;
     }
-
-    // ---------------- moduly ----------------
 
     public static boolean isEnabled(int id) {
         return switch (id) {
@@ -918,8 +861,6 @@ public class BapeHackClient implements ClientModInitializer {
     public static String keyName(int code) {
         return InputUtil.Type.KEYSYM.createFromCode(code).getLocalizedText().getString();
     }
-
-    // ---------------- powiadomienie ----------------
 
     private static void renderNotice(DrawContext ctx) {
         if (notices.isEmpty()) return;
@@ -970,8 +911,6 @@ public class BapeHackClient implements ClientModInitializer {
         }
     }
 
-    // ---------------- SwingThrough ----------------
-
     private static boolean holdsWeapon() {
         MinecraftClient mc = MinecraftClient.getInstance();
 
@@ -1002,8 +941,6 @@ public class BapeHackClient implements ClientModInitializer {
         return false;
     }
 
-    // ---------------- NameProtect ----------------
-
     public static String protectNames(String s) {
         if (!nameProtectEnabled || s == null) return s;
 
@@ -1025,8 +962,6 @@ public class BapeHackClient implements ClientModInitializer {
 
         return p.matcher(s).replaceAll(Matcher.quoteReplacement(nameReplace));
     }
-
-    // ---------------- config (plik) ----------------
 
     private static Path configPath() {
         return FabricLoader.getInstance().getConfigDir().resolve("bapehack.properties");
@@ -1190,6 +1125,7 @@ public class BapeHackClient implements ClientModInitializer {
 
             zmiankaPercent = Math.max(0, Math.min(60,
                     Integer.parseInt(p.getProperty("zmiankaPercent", "0").trim())));
+
             zmiankaRate = Math.max(1, Math.min(20,
                     Integer.parseInt(p.getProperty("zmiankaRate", "20").trim())));
         } catch (NumberFormatException ignored) {
