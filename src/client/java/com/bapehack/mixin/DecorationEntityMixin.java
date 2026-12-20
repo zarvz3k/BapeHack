@@ -1,14 +1,14 @@
 package com.bapehack.mixin;
 
 import com.bapehack.BapeHackClient;
-import net.minecraft.entity.decoration.AbstractDecorationEntity;
+import net.minecraft.entity.Entity;
 import net.minecraft.entity.decoration.painting.PaintingEntity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-@Mixin(AbstractDecorationEntity.class)
+@Mixin(Entity.class)
 public class DecorationEntityMixin {
     @Inject(method = "canHit", at = @At("HEAD"), cancellable = true)
     private void bh$noPaintingHit(CallbackInfoReturnable<Boolean> cir) {
