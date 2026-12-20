@@ -1,1507 +1,1297 @@
 package com.bapehack;
 
-import net.fabricmc.api.ClientModInitializer;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
-import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
-import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
-import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
-import net.fabricmc.fabric.api.event.player.UseBlockCallback;
-import net.fabricmc.fabric.api.event.player.UseEntityCallback;
-import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.block.BlockState;
-import net.minecraft.block.Blocks;
-import net.minecraft.block.DecoratedPotBlock;
-import net.minecraft.block.TrapdoorBlock;
-import net.minecraft.block.enums.BlockHalf;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.screen.ingame.GenericContainerScreen;
-import net.minecraft.client.gui.screen.ingame.HandledScreen;
-import net.minecraft.client.gui.screen.ingame.InventoryScreen;
-import net.minecraft.client.network.ClientPlayerEntity;
+import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.render.RenderLayer;
-import net.minecraft.client.render.VertexConsumer;
-import net.minecraft.client.render.VertexConsumerProvider;
 import net.minecraft.client.util.InputUtil;
-import net.minecraft.client.util.math.MatrixStack;
-import net.minecraft.client.world.ClientWorld;
-import net.minecraft.component.DataComponentTypes;
-import net.minecraft.component.type.LoreComponent;
-import net.minecraft.entity.Entity;
-import net.minecraft.entity.EquipmentSlot;
-import net.minecraft.entity.decoration.ItemFrameEntity;
-import net.minecraft.entity.decoration.painting.PaintingEntity;
-import net.minecraft.entity.projectile.thrown.EnderPearlEntity;
-import net.minecraft.item.ItemStack;
-import net.minecraft.item.Items;
-import net.minecraft.network.packet.c2s.play.PlayerMoveC2SPacket;
-import net.minecraft.registry.tag.FluidTags;
-import net.minecraft.registry.tag.ItemTags;
-import net.minecraft.screen.PlayerScreenHandler;
-import net.minecraft.screen.ScreenHandler;
-import net.minecraft.screen.slot.Slot;
-import net.minecraft.screen.slot.SlotActionType;
+import net.minecraft.text.Style;
 import net.minecraft.text.Text;
-import net.minecraft.util.ActionResult;
-import net.minecraft.util.Hand;
+import net.minecraft.util.Identifier;
 import net.minecraft.util.Util;
-import net.minecraft.util.hit.BlockHitResult;
-import net.minecraft.util.hit.HitResult;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.RotationAxis;
-import net.minecraft.util.math.Vec3d;
-import net.minecraft.world.RaycastContext;
-import org.joml.Matrix4f;
-import org.joml.Quaternionf;
-import org.joml.Vector3f;
-import org.joml.Vector4f;
 import org.lwjgl.glfw.GLFW;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.HashSet;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Properties;
-import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.IntConsumer;
+import java.util.function.IntSupplier;
+import java.util.function.Supplier;
 
-public class BapeHackClient implements ClientModInitializer {
+public class BapeHackScreen extends Screen {
 
-    public static final String[] MODULE_NAMES = {
-            "HideEntity", "AntySteal", "NameProtect", "SwingThrough",
-            "AutoDripstone", "AntyKostka", "PearlTracker", "ArmorHover", "ClickGui", "AutoZmianka"
-    };
-    public static final int[] binds = {
-            -1, -1, -1, -1, -1, -1, -1, -1, GLFW.GLFW_KEY_RIGHT_CONTROL, -1
-    };
-    private static final boolean[] prevDown = new boolean[10];
-    private static boolean prevMenuDown = false;
+    private static final String[] CAT = {"PvP", "Visual", "Utility"};
+    private static final int[][] CATMODS = {{3, 4, 5}, {0, 6, 8}, {2, 7, 1, 9}};
+    private static final int N = 10;
 
-    public static boolean hideEntityEnabled = false;
-    public static boolean hideMinecarts = false;
-    public static boolean noMinecartHit = false;
-    public static boolean hidePaintings = false;
-    public static boolean hideBanners = false;
+    private static final float CW = 150f, GAP = 10f, HEAD = 30f, CARD_H = 22f, STEP = 26f;
+    private static final float PICK_H = 72f;
+    private static final float TOTAL_W = 3 * CW + 2 * GAP;
 
-    public static boolean antyItemFrameEnabled = false;
-    public static boolean antyFrame = true;
-    public static boolean antyPot = true;
+    private static final int TEXT = 0xE9ECF1, TEXT_DIM = 0x8C93A0;
+    private static final int PANEL_BG = 0xB80B0E13;
 
-    public static boolean nameProtectEnabled = false;
-    public static String nameHide = "";
-    public static String nameReplace = "";
-    private static volatile Pattern namePattern;
-    private static volatile String patternFor = "";
+    private static final Identifier FONT_ID = Identifier.of("bapehack", "ui");
+    private static final Identifier LOGO = Identifier.of("bapehack", "textures/gui/logo.png");
+    private static final float LOGO_SIZE = 100f, LOGO_MARGIN = 5f;
+    private static final float LOGO_FX = 0.203f, LOGO_FY = 0.243f;
+    private static final float LOGO_FW = 0.594f, LOGO_FH = 0.513f;
+    private static final float SWING_W0 = 7.5f, SWING_ZETA = 0.16f, SWING_GAIN = 0.008f, SWING_LEAN = 0.012f;
+    private static final float SWING_MAX = (float) Math.toRadians(20.0);
+    private static Boolean customFont = null;
 
-    public static boolean swingThroughEnabled = false;
-    public static boolean swingScan = false;
+    private static final float[] OFF_X = new float[3];
+    private static final float[] OFF_Y = new float[3];
 
-    public static boolean autoDripstoneEnabled = false;
-    private static BlockPos dripTrap = null;
-    private static int dripStage = 0;
-    private static int dripTimer = 0;
-    private static BlockPos dripLast = null;
-    private static BlockHitResult dripHit = null;
+    private static final class Setting {
+        int type;
+        String label;
+        BooleanSupplier gb; Consumer<Boolean> sb;
+        Supplier<Float> gf; Consumer<Float> sf; float min, max, step;
+        IntSupplier gc; IntConsumer sc; boolean alpha;
+        Supplier<String> gs; Consumer<String> ss; int maxLen;
+        float anim, hov, pos;
+        BooleanSupplier vis; float shown = 1f;
+        int dec = 1; String suf = "";
+        String[] opts; IntSupplier gi; IntConsumer si; boolean open; float expand;
 
-    public static int dripDelayDefault = 2;
-    public static final Map<String, Integer> dripDelays = new HashMap<>();
-
-    public static boolean antyKostkaEnabled = false;
-    private static ItemStack[] hotbarSnap = null;
-    private static final int ANTY_KOSTKA_MIN = 3;
-
-    public static boolean pearlTrackerEnabled = false;
-    public static int pearlColor = 0xC8FF1A1A;
-    public static float pearlThickness = 3;
-    public static float pearlDuration = 15;
-    public static boolean pearlMarkers = true;
-
-    public static int guiColor = 0xFF00EAFF;
-
-    public static boolean logoEnabled = true;
-    public static boolean logoAnim = true;
-    public static float logoScale = 1f;
-    public static float logoX = 0f, logoY = 0f;
-
-    public static boolean autoZmiankaEnabled = false;
-    public static int zmiankaMode = 0;
-    public static int zmiankaPercent = 0;
-    public static int zmiankaRate = 20;
-    private static long zmLastClick = 0;
-
-    private enum ZmState { IDLE, READY, WAIT, DONE }
-
-    private static final long ZM_TIMEOUT_MS = 2500;
-
-    private static final Pattern ZM_BONUS = Pattern.compile(
-            "dodatkowe\\s+obra[\\u017cz]enia\\s*:?\\s*([+\\-\\u2212\\u2013]?)\\s*(\\d+(?:[.,]\\d+)?)\\s*%");
-
-    private static ZmState zmState = ZmState.IDLE;
-    private static int zmSlotId = -1;
-    private static long zmSince = 0;
-    private static ItemStack zmClickedRef = null;
-    private static int zmChatSerial = 0;
-    private static int zmSentSerial = 0;
-    private static double zmChatValue = Double.NaN;
-
-    private static ItemStack zmParsedRef = null;
-    private static boolean zmParsedTarget = false;
-    private static double zmParsedValue = Double.NaN;
-
-    private static final class Trail {
-        final List<Vec3d> flown = new ArrayList<>();
-        List<Vec3d> future = new ArrayList<>();
-        Vec3d origin;
-        Vec3d landing;
-        Vec3d landNormal;
-        boolean hitBlock;
-        boolean dirty = true;
-        int idx;
-        long expire = Long.MAX_VALUE;
-        Vec3d[] smooth;
-        Vec3d[] tang;
-    }
-
-    private static final Map<Integer, Trail> activeTrails = new HashMap<>();
-    private static final List<Trail> allTrails = new ArrayList<>();
-
-    private static final Matrix4f pearlProj = new Matrix4f();
-    private static final Quaternionf pearlCamInv = new Quaternionf();
-    private static final Vector3f pearlV3 = new Vector3f();
-    private static final Vector4f pearlV4 = new Vector4f();
-    private static Vec3d pearlCam = null;
-    private static float[] pearlBuf = new float[0];
-
-    public static boolean armorHoverEnabled = false;
-
-    private static final long NOTICE_HOLD_MS = 500;
-    private static final long NOTICE_FADE_MS = 500;
-
-    private static final class Notice {
-        final String name;
-        final boolean on;
-        final long start;
-
-        Notice(String name, boolean on, long start) {
-            this.name = name;
-            this.on = on;
-            this.start = start;
+        static Setting check(String l, BooleanSupplier g, Consumer<Boolean> s) {
+            Setting x = new Setting(); x.type = 0; x.label = l; x.gb = g; x.sb = s; x.anim = g.getAsBoolean() ? 1f : 0f; return x;
+        }
+        static Setting slider(String l, float min, float max, float step, Supplier<Float> g, Consumer<Float> s) {
+            Setting x = new Setting(); x.type = 1; x.label = l; x.min = min; x.max = max; x.step = step; x.gf = g; x.sf = s; return x;
+        }
+        static Setting color(String l, boolean alpha, IntSupplier g, IntConsumer s) {
+            Setting x = new Setting(); x.type = 2; x.label = l; x.alpha = alpha; x.gc = g; x.sc = s; return x;
+        }
+        Setting when(BooleanSupplier v) { vis = v; shown = v.getAsBoolean() ? 1f : 0f; return this; }
+        static Setting percent(String l, float min, float max, Supplier<Float> g, Consumer<Float> s) {
+            Setting x = slider(l, min, max, 1f, g, s); x.dec = 0; x.suf = "%"; return x;
+        }
+        static Setting choice(String l, String[] opts, IntSupplier g, IntConsumer s) {
+            Setting x = new Setting(); x.type = 4; x.label = l; x.opts = opts; x.gi = g; x.si = s; x.pos = g.getAsInt(); return x;
+        }
+        static Setting text(String l, int maxLen, Supplier<String> g, Consumer<String> s) {
+            Setting x = new Setting(); x.type = 3; x.label = l; x.maxLen = maxLen; x.gs = g; x.ss = s; return x;
         }
     }
 
-    private static final List<Notice> notices = new ArrayList<>();
+    private static final class Hit {
+        final float x, y, w, h;
+        final int kind, a, b;
+        Hit(float x, float y, float w, float h, int kind, int a, int b) {
+            this.x = x; this.y = y; this.w = w; this.h = h; this.kind = kind; this.a = a; this.b = b;
+        }
+    }
+
+    private final List<List<Setting>> settings = new ArrayList<>();
+    private final List<Hit> hits = new ArrayList<>();
+
+    private float ga = 0f;
+    private boolean closing = false;
+    private long animStart = Util.getMeasuringTimeMs();
+    private long lastFrame = animStart;
+    private long nowMs = animStart;
+    private float dtCur = 0f;
+
+    private double gs = 2.0;
+    private float fit = 1f;
+    private float S = 2f;
+
+    private int openMod = -1;
+    private boolean wantOpen = false;
+    private float openAnim = 0f;
+    private int openColor = -1;
+    private float colorAnim = 0f;
+
+    private int bindingId = -1;
+    private int flashId = -1;
+    private long flashUntil = 0;
+    private final float[] slide = new float[N];
+    private final float[] hov = new float[N];
+    private final float[] onA = new float[N];
+    private final long[] shake = new long[N];
+
+    private Setting editS = null;
+    private int editKind = 0;
+    private int editCh = 0;
+    private final StringBuilder buf = new StringBuilder();
+
+    private Setting pickSet = null;
+    private float pickH, pickS, pickV;
+    private int pickA = 255;
+
+    private int dragKind = 0;
+    private Hit dragHit = null;
+    private Setting dragSet = null;
+
+    private final float[] curX = {OFF_X[0], OFF_X[1], OFF_X[2]};
+    private final float[] curY = {OFF_Y[0], OFF_Y[1], OFF_Y[2]};
+    private int dragCat = -1;
+    private float dragGrabX, dragGrabY;
+    private float baseX0, baseY0;
+    private float logoCurX, logoCurY, logoPrevVx, logoAng, logoVel, logoGrabX, logoGrabY;
+    private boolean logoInit, dragLogo;
+    public BapeHackScreen() {
+        super(Text.literal("BapeHack"));
+
+        for (int i = 0; i < N; i++) {
+            settings.add(new ArrayList<>());
+            onA[i] = (i == 8 || BapeHackClient.isEnabled(i)) ? 1f : 0f;
+        }
+
+        List<Setting> he = settings.get(0);
+        he.add(Setting.check("Ukryj Wagony", () -> BapeHackClient.hideMinecarts, v -> BapeHackClient.hideMinecarts = v));
+        he.add(Setting.check("Bez kolizji wagonów", () -> BapeHackClient.noMinecartHit, v -> BapeHackClient.noMinecartHit = v));
+        he.add(Setting.check("Ukryj Banery", () -> BapeHackClient.hideBanners, v -> BapeHackClient.hideBanners = v));
+        he.add(Setting.check("Ukryj Obrazy", () -> BapeHackClient.hidePaintings, v -> BapeHackClient.hidePaintings = v));
+
+         List<Setting> as = settings.get(1);
+        as.add(Setting.check("ItemFrame", () -> BapeHackClient.antyFrame, v -> BapeHackClient.antyFrame = v));
+        as.add(Setting.check("Decorated Pot", () -> BapeHackClient.antyPot, v -> BapeHackClient.antyPot = v));
+
+        List<Setting> np = settings.get(2);
+        np.add(Setting.text("Ukryj nick", 32, () -> BapeHackClient.nameHide, v -> BapeHackClient.nameHide = v));
+        np.add(Setting.text("Zamień nick", 48, () -> BapeHackClient.nameReplace, v -> BapeHackClient.nameReplace = v));
+
+        settings.get(4).add(Setting.slider("Opóźnienie", 1, 20, 1,
+                () -> (float) BapeHackClient.getDripDelay(), v -> BapeHackClient.setDripDelay(Math.round(v))));
+
+        List<Setting> pt = settings.get(6);
+        pt.add(Setting.slider("Grubość", 1, 9, 0.1f, () -> BapeHackClient.pearlThickness, v -> BapeHackClient.pearlThickness = v));
+        pt.add(Setting.slider("Czas", 1, 120, 1, () -> BapeHackClient.pearlDuration, v -> BapeHackClient.pearlDuration = v));
+        pt.add(Setting.color("Kolor", true, () -> BapeHackClient.pearlColor, v -> BapeHackClient.pearlColor = v));
+
+        List<Setting> cg = settings.get(8);
+        cg.add(Setting.color("Kolor", false, () -> BapeHackClient.guiColor, v -> BapeHackClient.guiColor = v));
+        cg.add(Setting.check("Logo BapeHack", () -> BapeHackClient.logoEnabled, v -> BapeHackClient.logoEnabled = v));
+        cg.add(Setting.percent("Skala logo", 50, 200,
+                () -> BapeHackClient.logoScale * 100f,
+                v -> BapeHackClient.logoScale = Math.round(v) / 100f).when(() -> BapeHackClient.logoEnabled));
+        cg.add(Setting.check("Animacja logo", () -> BapeHackClient.logoAnim, v -> BapeHackClient.logoAnim = v)
+                .when(() -> BapeHackClient.logoEnabled));
+
+        List<Setting> az = settings.get(9);
+        az.add(Setting.choice("Sprawdź:", new String[]{"Opis", "Chat"},
+                () -> BapeHackClient.zmiankaMode, v -> BapeHackClient.zmiankaMode = v));
+        az.add(Setting.percent("Wymagany bonus", 0, 60,
+                () -> (float) BapeHackClient.zmiankaPercent,
+                v -> BapeHackClient.zmiankaPercent = Math.max(0, Math.min(60, Math.round(v)))));
+        Setting rate = Setting.slider("Zużycie/s", 1, 20, 1,
+                () -> (float) BapeHackClient.zmiankaRate,
+                v -> BapeHackClient.zmiankaRate = Math.max(1, Math.min(20, Math.round(v))));
+        rate.dec = 0;
+        az.add(rate);
+    }
+
+    private static void mPush(DrawContext c) { c.getMatrices().push(); }
+    private static void mPop(DrawContext c) { c.getMatrices().pop(); }
+    private static void mTranslate(DrawContext c, float x, float y) { c.getMatrices().translate(x, y, 0f); }
+    private static void mScale(DrawContext c, float s) { c.getMatrices().scale(s, s, 1f); }
+    private static void mRotate(DrawContext c, float deg) { c.getMatrices().multiply(RotationAxis.POSITIVE_Z.rotationDegrees(deg)); }
+
+    private int acc() { return BapeHackClient.guiColor & 0xFFFFFF; }
+
+    private static float sm(float t) {
+        t = Math.max(0f, Math.min(1f, t));
+        return t * t * (3 - 2 * t);
+    }
+
+    private static float approach(float v, float target, float step) {
+        return v < target ? Math.min(target, v + step) : Math.max(target, v - step);
+    }
+
+    private static boolean in(double mx, double my, float x, float y, float w, float h) {
+        return mx >= x && mx < x + w && my >= y && my < y + h;
+    }
+
+    private static double clamp01(double v) { return Math.max(0.0, Math.min(1.0, v)); }
+
+    private int col(int argb, float f) {
+        int a = Math.max(0, Math.min(255, (int) (((argb >>> 24) & 255) * f * ga)));
+        return (a << 24) | (argb & 0xFFFFFF);
+    }
+
+    private static int mix(int a, int b, float t) {
+        t = Math.max(0f, Math.min(1f, t));
+        int ra = (int) (((a >>> 24) & 255) + ((((b >>> 24) & 255) - ((a >>> 24) & 255)) * t));
+        int rr = (int) (((a >> 16) & 255) + ((((b >> 16) & 255) - ((a >> 16) & 255)) * t));
+        int rg = (int) (((a >> 8) & 255) + ((((b >> 8) & 255) - ((a >> 8) & 255)) * t));
+        int rb = (int) ((a & 255) + (((b & 255) - (a & 255)) * t));
+        return (ra << 24) | (rr << 16) | (rg << 8) | rb;
+    }
+
+    private static float[] toHsv(int rgb) {
+        int r = (rgb >> 16) & 255, g = (rgb >> 8) & 255, b = rgb & 255;
+        int mx = Math.max(r, Math.max(g, b)), mn = Math.min(r, Math.min(g, b));
+        float v = mx / 255f, s = mx == 0 ? 0 : (mx - mn) / (float) mx, h = 0;
+
+        if (mx != mn) {
+            float d = mx - mn;
+            if (mx == r) h = ((g - b) / d) % 6f;
+            else if (mx == g) h = (b - r) / d + 2;
+            else h = (r - g) / d + 4;
+            h /= 6f;
+            if (h < 0) h += 1f;
+        }
+
+        return new float[]{h, s, v};
+    }
+
+    private static String shortKey(int code) {
+        return switch (code) {
+            case GLFW.GLFW_KEY_RIGHT_SHIFT -> "RSHIFT";
+            case GLFW.GLFW_KEY_LEFT_SHIFT -> "LSHIFT";
+            case GLFW.GLFW_KEY_RIGHT_CONTROL -> "RCTRL";
+            case GLFW.GLFW_KEY_LEFT_CONTROL -> "LCTRL";
+            case GLFW.GLFW_KEY_RIGHT_ALT -> "RALT";
+            case GLFW.GLFW_KEY_LEFT_ALT -> "LALT";
+            case GLFW.GLFW_KEY_SPACE -> "SPACE";
+            default -> BapeHackClient.keyName(code).toUpperCase();
+        };
+    }
+
+    private static int rowH(int type) {
+        return switch (type) { case 0, 2, 4 -> 20; case 1 -> 32; default -> 34; };
+    }
+
+    private float settingsHeight(int mod) {
+        List<Setting> l = settings.get(mod);
+        float sh = 0;
+
+        for (int i = 0; i < l.size(); i++) {
+            Setting st = l.get(i);
+            sh += (rowH(st.type) + (st.type == 4 ? 22 * sm(st.expand) : 0f)) * sm(st.shown);
+            if (i == openColor) sh += (PICK_H + 4) * sm(colorAnim);
+        }
+
+        return sh;
+    }
+
+    private static boolean contains(int[] a, int v) {
+        for (int x : a) if (x == v) return true;
+        return false;
+    }
+
+    private static final Map<Integer, int[][]> CORNERS = new HashMap<>();
+
+    private static int cornerAlpha(int px, int py, int r, int t) {
+        double qx = r - (px + 0.5), qy = r - (py + 0.5);
+        double len = Math.sqrt(qx * qx + qy * qy);
+        double covOut = Math.max(0.0, Math.min(1.0, 0.5 - (len - r)));
+        double covIn = 0.0;
+
+        if (t > 0) {
+            double rin = r - t;
+            double sd = rin > 0.01 ? len - rin : Math.max(qx, qy) - rin;
+            covIn = Math.max(0.0, Math.min(1.0, 0.5 - sd));
+        }
+
+        int a = (int) Math.round(Math.max(0.0, covOut - covIn) * 255.0);
+        if (a >= 252) a = 255;
+        if (a <= 3) a = 0;
+        return a;
+    }
+
+    private static int[][] corner(int r, int t) {
+        int key = r * 1000 + t;
+        int[][] rows = CORNERS.get(key);
+        if (rows != null) return rows;
+
+        rows = new int[r][];
+        int[] tmp = new int[r * 3 + 6];
+
+        for (int py = 0; py < r; py++) {
+            int n = 0, curA = 0, curS = 0;
+
+            for (int px = 0; px <= r; px++) {
+                int a = px == r ? -1 : cornerAlpha(px, py, r, t);
+
+                if (a != curA) {
+                    if (curA > 0) {
+                        tmp[n++] = curS;
+                        tmp[n++] = px;
+                        tmp[n++] = curA;
+                    }
+
+                    curA = a;
+                    curS = px;
+                }
+            }
+
+            rows[py] = Arrays.copyOf(tmp, n);
+        }
+
+        CORNERS.put(key, rows);
+        return rows;
+    }
+
+    private static int withA(int argb, int a255) {
+        int ca = ((argb >>> 24) * a255 + 127) / 255;
+        return (ca << 24) | (argb & 0xFFFFFF);
+    }
+
+    private static void shape(DrawContext c, int x, int y, int w, int h, int r, int t, int argb) {
+        if (w <= 0 || h <= 0 || (argb >>> 24) == 0) return;
+
+        r = Math.min(r, Math.min(w, h) / 2);
+
+        if (r <= 0) {
+            if (t <= 0) {
+                c.fill(x, y, x + w, y + h, argb);
+                return;
+            }
+
+            t = Math.max(1, Math.min(t, Math.min(w, h) / 2));
+            c.fill(x, y, x + w, y + t, argb);
+            c.fill(x, y + h - t, x + w, y + h, argb);
+
+            if (h - 2 * t > 0) {
+                c.fill(x, y + t, x + t, y + h - t, argb);
+                c.fill(x + w - t, y + t, x + w, y + h - t, argb);
+            }
+
+            return;
+        }
+
+        if (t > r) t = r;
+
+        if (h - 2 * r > 0) {
+            if (t <= 0) {
+                c.fill(x, y + r, x + w, y + h - r, argb);
+            } else {
+                c.fill(x, y + r, x + t, y + h - r, argb);
+                c.fill(x + w - t, y + r, x + w, y + h - r, argb);
+            }
+        }
+
+        int[][] rows = corner(r, t);
+
+        for (int py = 0; py < r; py++) {
+            int[] runs = rows[py];
+            int ty = y + py, by = y + h - 1 - py;
+
+            for (int k = 0; k < runs.length; k += 3) {
+                int x0 = runs[k], x1 = runs[k + 1], a = runs[k + 2];
+                int cc = withA(argb, a);
+
+                if ((cc >>> 24) == 0) continue;
+
+                if (x1 == r && a == 255) {
+                    c.fill(x + x0, ty, x + w - x0, ty + 1, cc);
+                    c.fill(x + x0, by, x + w - x0, by + 1, cc);
+                } else {
+                    c.fill(x + x0, ty, x + x1, ty + 1, cc);
+                    c.fill(x + w - x1, ty, x + w - x0, ty + 1, cc);
+                    c.fill(x + x0, by, x + x1, by + 1, cc);
+                    c.fill(x + w - x1, by, x + w - x0, by + 1, cc);
+                }
+            }
+        }
+    }
+
+    private int R(float u) { return Math.round(u * S); }
+    private int thick() { return Math.max(1, Math.round(S * 0.55f)); }
+
+    private void box(DrawContext c, float x, float y, float w, float h, float r, int argb, float f) {
+        int cc = col(argb, f);
+        if ((cc >>> 24) == 0) return;
+        int x0 = R(x), y0 = R(y);
+        shape(c, x0, y0, R(x + w) - x0, R(y + h) - y0, R(r), 0, cc);
+    }
+
+    private void outline(DrawContext c, float x, float y, float w, float h, float r, int argb, float f) {
+        int cc = col(argb, f);
+        if ((cc >>> 24) == 0) return;
+        int x0 = R(x), y0 = R(y);
+        shape(c, x0, y0, R(x + w) - x0, R(y + h) - y0, R(r), thick(), cc);
+    }
+
+    private void line(DrawContext c, float x, float y, float w, int argb, float f) {
+        int cc = col(argb, f);
+        if ((cc >>> 24) == 0) return;
+        int py = R(y);
+        c.fill(R(x), py, R(x + w), py + thick(), cc);
+    }
+
+    private void vline(DrawContext c, float x, float y, float h, int argb, float f) {
+        int cc = col(argb, f);
+        if ((cc >>> 24) == 0) return;
+        int px = R(x);
+        c.fill(px, R(y), px + thick(), R(y + h), cc);
+    }
+
+    private void shadow(DrawContext c, float x, float y, float w, float h, float r) {
+        for (int i = 4; i >= 1; i--) {
+            box(c, x - i * 2f, y - i * 2f + 3f, w + i * 4f, h + i * 4f, r + i * 2f, 0x0C000000, 1f);
+        }
+    }
+
+    private final Map<String, Text> textCache = new HashMap<>();
+
+    private boolean useFont() {
+        if (customFont == null) {
+            customFont = this.client.getResourceManager()
+                    .getResource(Identifier.of("bapehack", "font/ui.json")).isPresent();
+        }
+
+        return customFont;
+    }
+
+    private Text mk(String s) {
+        Text t = textCache.get(s);
+
+        if (t == null) {
+            if (textCache.size() > 600) textCache.clear();
+            t = useFont() ? Text.literal(s).setStyle(Style.EMPTY.withFont(FONT_ID)) : Text.literal(s);
+            textCache.put(s, t);
+        }
+
+        return t;
+    }
+
+    private float tw(String s) { return this.textRenderer.getWidth(mk(s)); }
+
+    private void txt(DrawContext c, String s, float x, float y, int rgb, float f, float sc) {
+        int a = (int) (255 * f * ga);
+        if (a < 8 || s.isEmpty()) return;
+
+        mPush(c);
+        mTranslate(c, R(x), R(y));
+        mScale(c, S * sc);
+        c.drawText(this.textRenderer, mk(s), 0, 0, (Math.min(a, 255) << 24) | (rgb & 0xFFFFFF), false);
+        mPop(c);
+    }
+
+    private void txt(DrawContext c, String s, float x, float y, int rgb, float f) {
+        txt(c, s, x, y, rgb, f, 1f);
+    }
+
+    private void updateAnims(float dt, long now) {
+        ga = closing ? 1f - sm((now - animStart) / 150f) : sm((now - animStart) / 250f);
+
+        openAnim = approach(openAnim, wantOpen ? 1f : 0f, dt * 6f);
+
+        if (!wantOpen && openAnim <= 0f) {
+            openMod = -1;
+            openColor = -1;
+        }
+
+        colorAnim = approach(colorAnim, openColor >= 0 ? 1f : 0f, dt * 7f);
+
+        for (List<Setting> l : settings) {
+            for (Setting st : l) {
+                if (st.type == 4) st.expand = approach(st.expand, st.open ? 1f : 0f, dt * 7f);
+                if (st.vis != null) st.shown = approach(st.shown, st.vis.getAsBoolean() ? 1f : 0f, dt * 7f);
+            }
+        }
+
+        boolean alt = InputUtil.isKeyPressed(this.client.getWindow().getHandle(), GLFW.GLFW_KEY_LEFT_ALT);
+
+        for (int i = 0; i < N; i++) {
+            boolean t = bindingId == i
+                    || (flashId == i && now < flashUntil)
+                    || (alt && BapeHackClient.binds[i] >= 0);
+            slide[i] = approach(slide[i], t ? 1f : 0f, dt * 7f);
+        }
+    }
 
     @Override
-    public void onInitializeClient() {
-        loadConfig();
-
-        ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            long handle = client.getWindow().getHandle();
-
-            int menuKey = binds[8] >= 0 ? binds[8] : GLFW.GLFW_KEY_RIGHT_CONTROL;
-            boolean menuDown = InputUtil.isKeyPressed(handle, menuKey);
-
-            if (menuDown && !prevMenuDown && client.currentScreen == null && client.player != null) {
-                client.setScreen(new BapeHackScreen());
-            }
-
-            prevMenuDown = menuDown;
-
-            for (int i = 0; i < binds.length; i++) {
-                if (i == 8) continue;
-
-                if (binds[i] < 0) {
-                    prevDown[i] = false;
-                    continue;
-                }
-
-                boolean down = InputUtil.isKeyPressed(handle, binds[i]);
-
-                if (down && !prevDown[i] && client.currentScreen == null) {
-                    toggle(i);
-                }
-
-                prevDown[i] = down;
-            }
-
-            autoDripstoneTick(client);
-            antyKostkaTick(client);
-            pearlTick(client);
-            autoZmiankaTick(client);
-        });
-
-        ScreenEvents.AFTER_INIT.register((client, screen, w, h) -> {
-            if (screen instanceof HandledScreen<?>) {
-                ScreenEvents.afterRender(screen).register(
-                        (s, ctx, mx, my, d) -> autoZmiankaTick(client)
-                );
-            }
-        });
-
-        ClientReceiveMessageEvents.GAME.register((msg, overlay) -> {
-            if (!overlay) autoZmiankaChat(msg);
-        });
-
-        HudRenderCallback.EVENT.register((ctx, tickCounter) -> {
-            renderNotice(ctx);
-            renderPearlMarkers(ctx);
-        });
-        WorldRenderEvents.LAST.register(BapeHackClient::renderTrails);
-
-        UseEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
-            if (!antyItemFrameEnabled || !antyFrame || !world.isClient()) return ActionResult.PASS;
-
-            if (entity instanceof ItemFrameEntity frame
-                    && frame.getHeldItemStack().isEmpty()
-                    && !player.getStackInHand(hand).isEmpty()) {
-                return ActionResult.FAIL;
-            }
-
-            return ActionResult.PASS;
-        });
-
-        UseBlockCallback.EVENT.register((player, world, hand, hit) -> {
-            if (!antyItemFrameEnabled || !antyPot || !world.isClient() || player.isSneaking()) {
-                return ActionResult.PASS;
-            }
-
-            if (world.getBlockState(hit.getBlockPos()).getBlock() instanceof DecoratedPotBlock
-                    && !player.getStackInHand(hand).isEmpty()) {
-                return ActionResult.FAIL;
-            }
-
-            return ActionResult.PASS;
-        });
-
-        AttackEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
-            if (hideEntityEnabled && hidePaintings && world.isClient()
-                    && entity instanceof PaintingEntity) {
-                return ActionResult.FAIL;
-            }
-
-            return ActionResult.PASS;
-        });
-    }
-
-    private static double zmParseBonus(String lower) {
-        if (lower.indexOf('%') < 0) return Double.NaN;
-
-        Matcher m = ZM_BONUS.matcher(lower);
-        if (!m.find()) return Double.NaN;
-
-        try {
-            double v = Double.parseDouble(m.group(2).replace(',', '.'));
-            return m.group(1).isEmpty() || m.group(1).equals("+") ? v : -v;
-        } catch (NumberFormatException e) {
-            return Double.NaN;
-        }
-    }
-
-    private static boolean zmSatisfied(double v, double req) {
-        return !Double.isNaN(v) && v >= 0 && v >= req;
-    }
-
-    private static boolean zmInspect(ItemStack st) {
-        if (st.isEmpty()) return false;
-        if (st == zmParsedRef) return zmParsedTarget;
-
-        zmParsedRef = st;
-        zmParsedTarget = false;
-        zmParsedValue = Double.NaN;
-
-        boolean zmianka = st.getName().getString().toLowerCase(Locale.ROOT).contains("zaczaruj przedmiot");
-
-        LoreComponent lore = st.get(DataComponentTypes.LORE);
-
-        if (lore != null) {
-            for (Text line : lore.lines()) {
-                String l = line.getString().toLowerCase(Locale.ROOT);
-
-                if (l.contains("kliknij aby zaczarowa")) zmianka = true;
-
-                if (Double.isNaN(zmParsedValue)) zmParsedValue = zmParseBonus(l);
-            }
-        }
-
-        zmParsedTarget = zmianka && !Double.isNaN(zmParsedValue);
-        return zmParsedTarget;
-    }
-
-    private static void autoZmiankaChat(Text msg) {
-        if (zmState != ZmState.WAIT || zmiankaMode != 1) return;
-
-        double v = zmParseBonus(msg.getString().toLowerCase(Locale.ROOT));
-        if (Double.isNaN(v)) return;
-
-        zmChatValue = v;
-        zmChatSerial++;
-    }
-
-    private static Slot zmFocused(MinecraftClient mc, HandledScreen<?> hs) {
-        int bgH = hs instanceof GenericContainerScreen g
-                ? 114 + g.getScreenHandler().getRows() * 18
-                : 166;
-
-        int left = (hs.width - 176) / 2;
-        int top = (hs.height - bgH) / 2;
-
-        double mx = mc.mouse.getX() * hs.width / (double) mc.getWindow().getWidth();
-        double my = mc.mouse.getY() * hs.height / (double) mc.getWindow().getHeight();
-
-        for (Slot s : hs.getScreenHandler().slots) {
-            if (!s.isEnabled()) continue;
-
-            if (mx >= left + s.x - 1 && mx < left + s.x + 17
-                    && my >= top + s.y - 1 && my < top + s.y + 17) {
-                return s;
-            }
-        }
-
-        return null;
-    }
-
-    private static void zmReset() {
-        zmState = ZmState.IDLE;
-        zmSlotId = -1;
-        zmClickedRef = null;
-        zmChatValue = Double.NaN;
-    }
-
-    private static String zmTrim(double v) {
-        return v == Math.rint(v) ? String.valueOf((long) v) : String.format(Locale.ROOT, "%.1f", v);
-    }
-
-    private static void zmFinish(ClientPlayerEntity p, double v) {
-        zmState = ZmState.DONE;
-        p.sendMessage(Text.literal("§b[AutoZmianka] §fOsiagnieto §a" + zmTrim(v) + "%"), true);
-    }
-
-    private static void zmTimeout(ClientPlayerEntity p) {
-        zmState = ZmState.DONE;
-        p.sendMessage(Text.literal("§b[AutoZmianka] §cBrak odpowiedzi serwera - zatrzymano"), true);
-    }
-
-    private static void autoZmiankaTick(MinecraftClient mc) {
-        ClientPlayerEntity p = mc.player;
-
-        if (!autoZmiankaEnabled || p == null || mc.interactionManager == null
-                || !(mc.currentScreen instanceof HandledScreen<?> hs)) {
-            if (zmState != ZmState.IDLE) zmReset();
-            return;
-        }
-
-        ScreenHandler h = hs.getScreenHandler();
-
-        if (h != p.currentScreenHandler) {
-            zmReset();
-            return;
-        }
-
-        Slot f = zmFocused(mc, hs);
+    public void render(DrawContext c, int mxI, int myI, float delta) {
         long now = Util.getMeasuringTimeMs();
-        double req = zmiankaPercent;
+        nowMs = now;
+        float dt = Math.min(0.1f, (now - lastFrame) / 1000f);
+        lastFrame = now;
+        dtCur = dt;
+        updateAnims(dt, now);
 
-        if (zmState == ZmState.IDLE) {
-            if (f == null || !zmInspect(f.getStack())) return;
+        super.render(c, mxI, myI, delta);
+        hits.clear();
 
-            zmSlotId = f.id;
-
-            if (zmSatisfied(zmParsedValue, req)) {
-                zmFinish(p, zmParsedValue);
-                return;
-            }
-
-            zmState = ZmState.READY;
-            zmSince = now;
-        } else if (f == null || f.id != zmSlotId) {
-            zmReset();
+        if (closing && ga <= 0f) {
+            super.close();
             return;
         }
 
-        if (zmState == ZmState.DONE) return;
+        MinecraftClient mc = this.client;
+        gs = mc.getWindow().getScaleFactor();
+        fit = Math.min(1f, Math.min(this.width / (TOTAL_W + 16f), this.height / 260f));
+        S = (float) (gs * fit);
 
-        if (zmState == ZmState.WAIT) {
-            boolean got = false;
+        float uw = this.width / fit, uh = this.height / fit;
+        float mx = (float) (mc.mouse.getX() * this.width / mc.getWindow().getWidth() / fit);
+        float my = (float) (mc.mouse.getY() * this.height / mc.getWindow().getHeight() / fit);
 
-            if (zmiankaMode == 1) {
-                if (zmChatSerial != zmSentSerial) {
-                    if (zmSatisfied(zmChatValue, req)) {
-                        zmFinish(p, zmChatValue);
-                        return;
-                    }
+        float x0 = (uw - TOTAL_W) / 2f;
+        baseX0 = x0;
+        baseY0 = Math.max(10f, uh / 2f - 100f);
+        float y0 = baseY0 + (1f - ga) * 10f;
 
-                    got = true;
+        mPush(c);
+        mScale(c, (float) (1.0 / gs));
+
+        drawLogo(c);
+
+        float smooth = 1f - (float) Math.exp(-dtCur * 18f);
+
+        for (int ci = 0; ci < 3; ci++) {
+            float slotX = x0 + ci * (CW + GAP);
+
+            OFF_X[ci] = Math.max(4f - slotX, Math.min(uw - CW - 4f - slotX, OFF_X[ci]));
+            OFF_Y[ci] = Math.max(4f - baseY0, Math.min(uh - HEAD - 4f - baseY0, OFF_Y[ci]));
+
+            curX[ci] += (OFF_X[ci] - curX[ci]) * smooth;
+            curY[ci] += (OFF_Y[ci] - curY[ci]) * smooth;
+
+            float colX = slotX + curX[ci];
+            float py = y0 + curY[ci];
+
+            int[] mods = CATMODS[ci];
+            boolean hasOpen = openMod >= 0 && contains(mods, openMod);
+            float a = hasOpen ? sm(openAnim) : 0f;
+
+            float baseH = HEAD + mods.length * STEP + 4;
+            float h = baseH;
+
+            if (hasOpen) {
+                float openH = HEAD + STEP + 2 + settingsHeight(openMod) + 6;
+                h = baseH + (openH - baseH) * a;
+            }
+
+            panel(c, colX, py, h, CAT[ci], dragCat == ci);
+
+            if (!closing) hits.add(new Hit(colX, py, CW, HEAD, 20, ci, 0));
+
+            for (int k = 0; k < mods.length; k++) {
+                int id = mods[k];
+                boolean sel = hasOpen && id == openMod;
+                float f = hasOpen ? (sel ? 1f : 1f - a) : 1f;
+                float cy = py + HEAD + k * STEP;
+
+                if (sel) cy = cy + ((py + HEAD) - cy) * a;
+                if (f > 0.02f) card(c, colX + 6, cy, CW - 12, id, f, mx, my);
+            }
+
+            if (hasOpen && a > 0.02f) {
+                drawSettings(c, colX + 6, py + HEAD + STEP + 2, CW - 12, openMod, a, mx, my);
+            }
+        }
+
+        mPop(c);
+    }
+
+    private boolean inLogo(double mx, double my) {
+        float gsz = LOGO_SIZE * BapeHackClient.logoScale * fit;
+        float x = LOGO_MARGIN + logoCurX, y = LOGO_MARGIN + logoCurY;
+        return mx >= x - 3 && mx < x + gsz * LOGO_FW + 3 && my >= y - 3 && my < y + gsz * LOGO_FH + 3;
+    }
+
+    private void swing(float dt, float vx) {
+        if (!BapeHackClient.logoAnim || dt <= 0f) {
+            logoAng = 0f;
+            logoVel = 0f;
+            logoPrevVx = 0f;
+            return;
+        }
+
+        vx *= (float) gs * 0.5f;
+
+        float ax = Math.max(-15000f, Math.min(15000f, (vx - logoPrevVx) / dt));
+        logoPrevVx = vx;
+
+        float drive = ax * SWING_GAIN + vx * SWING_LEAN;
+        int steps = Math.max(1, (int) Math.ceil(dt / 0.008f));
+        float h = dt / steps;
+
+        for (int i = 0; i < steps; i++) {
+            float acc = -SWING_W0 * SWING_W0 * logoAng - 2f * SWING_ZETA * SWING_W0 * logoVel + drive;
+            logoVel += acc * h;
+            logoAng += logoVel * h;
+
+            if (Math.abs(logoAng) > SWING_MAX) {
+                float sg = Math.signum(logoAng);
+                logoAng = sg * SWING_MAX;
+                if (logoVel * sg > 0f) logoVel = -logoVel * 0.35f;
+            }
+        }
+    }
+
+    private void drawLogo(DrawContext c) {
+        if (!BapeHackClient.logoEnabled) return;
+
+        float gsz = LOGO_SIZE * BapeHackClient.logoScale * fit;
+
+        BapeHackClient.logoX = Math.max(-LOGO_MARGIN, Math.min(this.width - LOGO_MARGIN - gsz * LOGO_FW, BapeHackClient.logoX));
+        BapeHackClient.logoY = Math.max(-LOGO_MARGIN, Math.min(this.height - LOGO_MARGIN - gsz * LOGO_FH, BapeHackClient.logoY));
+
+        if (!logoInit) {
+            logoCurX = BapeHackClient.logoX;
+            logoCurY = BapeHackClient.logoY;
+            logoInit = true;
+        }
+
+        float prevX = logoCurX;
+        float k = 1f - (float) Math.exp(-dtCur * 22f);
+        logoCurX += (BapeHackClient.logoX - logoCurX) * k;
+        logoCurY += (BapeHackClient.logoY - logoCurY) * k;
+
+        swing(dtCur, dtCur > 0f ? (logoCurX - prevX) / dtCur : 0f);
+
+        int la = Math.max(0, Math.min(255, (int) (255 * ga)));
+        if (la <= 3) return;
+
+        int lsz = Math.round(gsz * (float) gs);
+        int lx = Math.round((LOGO_MARGIN + logoCurX) * (float) gs) - Math.round(lsz * LOGO_FX);
+        int ly = Math.round((LOGO_MARGIN + logoCurY) * (float) gs) - Math.round(lsz * LOGO_FY);
+
+        float pvx = lx + lsz * 0.5f, pvy = ly + lsz * LOGO_FY;
+
+        mPush(c);
+        mTranslate(c, pvx, pvy);
+        mRotate(c, (float) Math.toDegrees(logoAng));
+        mTranslate(c, -pvx, -pvy);
+        c.drawTexture(RenderLayer::getGuiTextured, LOGO, lx, ly, 0f, 0f, lsz, lsz,
+                1000, 1000, 1000, 1000, (la << 24) | 0xFFFFFF);
+        mPop(c);
+    }
+
+    private void panel(DrawContext c, float x, float y, float h, String title, boolean drag) {
+        int ac = acc();
+
+        shadow(c, x, y, CW, h, 10f);
+        box(c, x, y, CW, h, 10f, PANEL_BG, 1f);
+        box(c, x + 1.5f, y + 1.5f, CW - 3f, HEAD - 6f, 8f, 0x12FFFFFF, 1f);
+        outline(c, x, y, CW, h, 10f, drag ? ((0x90 << 24) | ac) : 0x34FFFFFF, 1f);
+
+        float sc = 1.2f;
+        txt(c, title, x + (CW - tw(title) * sc) / 2f, y + (HEAD - 9f * sc) / 2f - 2f, ac, 1f, sc);
+
+        line(c, x + 14f, y + HEAD - 5f, CW - 28f, (0x70 << 24) | ac, 1f);
+        line(c, x + 24f, y + HEAD - 4f, CW - 48f, (0x1C << 24) | ac, 1f);
+    }
+
+    private void card(DrawContext c, float x, float y, float w, int id, float f, float mx, float my) {
+        boolean live = f > 0.6f;
+        boolean on = id == 8 || BapeHackClient.isEnabled(id);
+        boolean hovered = live && in(mx, my, x, y, w, CARD_H);
+        int ac = acc();
+
+        hov[id] = approach(hov[id], hovered ? 1f : 0f, dtCur * 10f);
+        onA[id] = approach(onA[id], on ? 1f : 0f, dtCur * 8f);
+
+        float ha = sm(hov[id]), oa = sm(onA[id]);
+
+        float sx = 0f;
+        long st = shake[id];
+
+        if (st > 0 && nowMs - st < 350) {
+            float t = (nowMs - st) / 350f;
+            sx = (float) Math.sin(t * 40) * (1f - t) * 4f;
+        }
+
+        float cx = x + sx;
+
+        if (oa > 0.02f) {
+            box(c, cx - 1.5f, y - 1.5f, w + 3f, CARD_H + 3f, 7.5f, (((int) (0x1C * oa)) << 24) | ac, f);
+            box(c, cx - 3f, y - 3f, w + 6f, CARD_H + 6f, 9f, (((int) (0x0C * oa)) << 24) | ac, f);
+        }
+
+        int fillOn = (((int) (0x52 + 0x22 * ha)) << 24) | ac;
+        box(c, cx, y, w, CARD_H, 6f, mix(mix(0x1CFFFFFF, 0x34FFFFFF, ha), fillOn, oa), f);
+
+        int bOff = mix(0x30FFFFFF, (0x78 << 24) | ac, ha * 0.65f);
+        int bOn = ((0xC8 + (int) (0x37 * ha)) << 24) | ac;
+        outline(c, cx, y, w, CARD_H, 6f, mix(bOff, bOn, oa), f);
+
+        String name = BapeHackClient.MODULE_NAMES[id];
+        float s = sm(slide[id]);
+        float centerX = x + (w - tw(name)) / 2f;
+        float tx = centerX + ((x + 9f) - centerX) * s + sx;
+
+        txt(c, name, tx, y + (CARD_H - 9f) / 2f, mix(0xFFD6DAE0, 0xFFFFFFFF, oa), f);
+
+        if (s > 0.02f) {
+            String right = "";
+
+            if (bindingId == id) {
+                right = new String[]{"", ".", "..", "..."}[(int) ((nowMs / 320) % 4)];
+            } else if (BapeHackClient.binds[id] >= 0) {
+                right = shortKey(BapeHackClient.binds[id]);
+            }
+
+            if (!right.isEmpty()) {
+                txt(c, right, x + w - 9f - tw(right), y + (CARD_H - 9f) / 2f,
+                        on ? 0xFFFFFF : TEXT_DIM, f * s);
+            }
+        }
+
+        if (live) hits.add(new Hit(x, y, w, CARD_H, 1, id, 0));
+    }
+
+    private void drawSettings(DrawContext c, float x, float y, float w, int mod, float a0, float mx, float my) {
+        List<Setting> list = settings.get(mod);
+        boolean liveAll = a0 > 0.6f;
+        float aBase = a0 * a0;
+        int ac = acc();
+        float cy = y;
+
+        for (int i = 0; i < list.size(); i++) {
+            Setting s = list.get(i);
+            float vk = sm(s.shown);
+
+            if (vk < 0.01f) continue;
+
+            boolean live = liveAll && vk > 0.9f;
+            float a = aBase * vk * vk;
+
+            switch (s.type) {
+                case 0 -> {
+                    boolean hv = live && in(mx, my, x, cy, w, 18);
+
+                    s.anim = approach(s.anim, s.gb.getAsBoolean() ? 1f : 0f, dtCur * 9f);
+                    s.hov = approach(s.hov, hv ? 1f : 0f, dtCur * 10f);
+
+                    float t = sm(s.anim);
+
+                    if (s.hov > 0.01f) box(c, x, cy, w, 18, 5f, 0x16FFFFFF, a * sm(s.hov));
+
+                    txt(c, s.label, x + 5, cy + 4.5f, TEXT, a);
+
+                    float sw = 22f, sh = 11f;
+                    float bx = x + w - sw - 5f, by = cy + 3.5f;
+
+                    box(c, bx, by, sw, sh, sh / 2f, mix(0x30FFFFFF, (0xDC << 24) | ac, t), a);
+                    outline(c, bx, by, sw, sh, sh / 2f, mix(0x48FFFFFF, (0xFF << 24) | ac, t), a);
+                    box(c, bx + 2f + (sw - sh) * t, by + 2f, sh - 4f, sh - 4f, (sh - 4f) / 2f, 0xFFFFFFFF, a);
+
+                    if (live) hits.add(new Hit(x, cy, w, 18, 2, i, 0));
                 }
-            } else {
-                ItemStack st = f.getStack();
 
-                if (!st.isEmpty() && st != zmClickedRef) {
-                    if (!zmInspect(st)) {
-                        zmReset();
-                        return;
+                case 1 -> {
+                    float v = s.gf.get();
+                    boolean ed = editS == s && editKind == 1;
+                    float bx = x + w - 40;
+
+                    txt(c, s.label, x + 5, cy + 2.5f, TEXT, a);
+                    box(c, bx, cy, 38, 12, 4f, ed ? ((0x50 << 24) | ac) : 0x22FFFFFF, a);
+                    outline(c, bx, cy, 38, 12, 4f, ed ? ((0xC0 << 24) | ac) : 0x34FFFFFF, a);
+
+                    String vs = ed ? buf + cursor() : fmt(s, v);
+                    txt(c, vs, bx + (38 - tw(vs)) / 2f, cy + 1.5f, TEXT, a);
+
+                    float tx = x + 4, ty = cy + 21, tww = w - 8;
+                    float fw = tww * Math.max(0f, Math.min(1f, (v - s.min) / (s.max - s.min)));
+
+                    box(c, tx, ty, tww, 3f, 1.5f, 0x30FFFFFF, a);
+                    box(c, tx, ty, Math.max(3f, fw), 3f, 1.5f, 0xFF000000 | ac, a);
+                    box(c, tx + fw - 5f, ty - 2.5f, 10f, 10f, 5f, (0x30 << 24) | ac, a);
+                    box(c, tx + fw - 4f, ty - 2f, 8f, 8f, 4f, 0xFFFFFFFF, a);
+
+                    if (live) {
+                        hits.add(new Hit(bx, cy, 38, 12, 4, i, 0));
+                        hits.add(new Hit(tx - 2, ty - 6, tww + 4, 14, 3, i, 0));
                     }
+                }
 
-                    if (zmSatisfied(zmParsedValue, req)) {
-                        zmFinish(p, zmParsedValue);
-                        return;
+                case 2 -> {
+                    int argb = s.gc.getAsInt();
+                    float sx = x + w - 33, sy = cy + 3;
+
+                    txt(c, s.label, x + 5, cy + 4.5f, TEXT, a);
+                    box(c, sx, sy, 28, 12, 4f, 0xFF20232A, a);
+                    box(c, sx, sy, 28, 12, 4f, s.alpha ? argb : (0xFF000000 | argb), a);
+                    outline(c, sx, sy, 28, 12, 4f, 0x66FFFFFF, a);
+
+                    if (live) hits.add(new Hit(x, cy, w, 18, 5, i, 0));
+
+                    if (i == openColor && colorAnim > 0.02f) {
+                        drawPicker(c, x, cy + 22, s, a * colorAnim, live && colorAnim > 0.9f);
                     }
+                }
 
-                    got = true;
+                case 4 -> {
+                    boolean hv = live && in(mx, my, x, cy, w, 18);
+                    s.hov = approach(s.hov, hv ? 1f : 0f, dtCur * 10f);
+
+                    float ha = sm(s.hov), ex = sm(s.expand);
+                    int sel = Math.max(0, Math.min(s.opts.length - 1, s.gi.getAsInt()));
+                    String cur = s.opts[sel];
+
+                    box(c, x, cy, w, 18, 6f, mix(0x1CFFFFFF, 0x34FFFFFF, ha), a);
+                    outline(c, x, cy, w, 18, 6f, mix(0x30FFFFFF, (0x78 << 24) | ac, Math.max(ha * 0.65f, ex)), a);
+                    txt(c, s.label, x + 8, cy + 4.5f, TEXT, a);
+                    txt(c, cur, x + w - 8 - tw(cur), cy + 4.5f, ac, a);
+
+                    if (live) hits.add(new Hit(x, cy, w, 18, 11, i, 0));
+
+                    if (ex > 0.02f) {
+                        float ae = a * ex;
+                        float by = cy + 21f;
+                        float half = w / 2f;
+                        boolean act = live && ex > 0.9f;
+
+                        box(c, x, by, w, 16, 6f, 0x1CFFFFFF, ae);
+                        outline(c, x, by, w, 16, 6f, 0x30FFFFFF, ae);
+
+                        s.pos = approach(s.pos, sel, dtCur * 8f);
+                        float slideT = sm(s.pos);
+
+                        for (int k = 0; k < 2; k++) {
+                            if (k != sel && act && in(mx, my, x + k * half, by, half, 16)) {
+                                float hx = k == 0 ? x + 1.5f : x + half + 0.75f;
+                                box(c, hx, by + 1.5f, half - 2.25f, 13f, 4.5f, 0x22FFFFFF, ae);
+                            }
+                        }
+
+                        float ow = half - 2.25f;
+                        float ox = (x + 1.5f) + (half - 0.75f) * slideT;
+
+                        box(c, ox - 1.5f, by - 0.5f, ow + 3f, 17f, 7f, (0x1C << 24) | ac, ae);
+                        box(c, ox, by + 1.5f, ow, 13f, 4.5f, (0x6A << 24) | ac, ae);
+                        outline(c, ox, by + 1.5f, ow, 13f, 4.5f, (0xDC << 24) | ac, ae);
+
+                        vline(c, x + half - 0.4f, by + 4f, 8f, 0x44FFFFFF, ae);
+
+                        for (int k = 0; k < 2; k++) {
+                            String o = s.opts[k];
+                            float near = Math.max(0f, 1f - Math.abs(slideT - k));
+                            txt(c, o, x + k * half + (half - tw(o)) / 2f, by + 3.5f,
+                                    mix(0xFF000000 | TEXT, 0xFFFFFFFF, near), ae);
+                        }
+
+                        if (act) {
+                            hits.add(new Hit(x, by, half, 16, 12, i, 0));
+                            hits.add(new Hit(x + half, by, half, 16, 12, i, 1));
+                        }
+                    }
+                }
+
+                default -> {
+                    boolean ed = editS == s && editKind == 2;
+
+                    txt(c, s.label, x + 5, cy + 1.5f, TEXT_DIM, a);
+                    box(c, x, cy + 13, w, 15, 5f, ed ? ((0x44 << 24) | ac) : 0x22FFFFFF, a);
+                    outline(c, x, cy + 13, w, 15, 5f, ed ? ((0xC8 << 24) | ac) : 0x34FFFFFF, a);
+
+                    String t = ed ? buf.toString() + cursor() : s.gs.get();
+                    while (tw(t) > w - 12 && t.length() > 1) t = t.substring(1);
+
+                    txt(c, t, x + 6, cy + 16.5f, TEXT, a);
+
+                    if (live) hits.add(new Hit(x, cy + 13, w, 15, 10, i, 0));
                 }
             }
 
-            if (!got) {
-                if (now - zmSince > ZM_TIMEOUT_MS) zmTimeout(p);
-                return;
-            }
-
-            zmState = ZmState.READY;
-            zmSince = now;
+            cy += (rowH(s.type) + (s.type == 4 ? 22 * sm(s.expand) : 0f)) * vk;
+            if (i == openColor) cy += (PICK_H + 4) * sm(colorAnim);
         }
-
-        ItemStack st = f.getStack();
-
-        if (st.isEmpty() || !h.getCursorStack().isEmpty()) {
-            if (now - zmSince > ZM_TIMEOUT_MS) zmTimeout(p);
-            return;
-        }
-
-        if (!zmInspect(st)) {
-            zmReset();
-            return;
-        }
-
-        if (now - zmLastClick < 1000L / Math.max(1, zmiankaRate)) return;
-        zmLastClick = now;
-
-        zmClickedRef = st;
-        zmSentSerial = zmChatSerial;
-        zmChatValue = Double.NaN;
-
-        mc.interactionManager.clickSlot(h.syncId, f.id, 0, SlotActionType.PICKUP, p);
-
-        zmState = ZmState.WAIT;
-        zmSince = now;
     }
 
-    private static void antyKostkaTick(MinecraftClient client) {
-        ClientPlayerEntity p = client.player;
+    private static String fmt(Setting s, float v) {
+        return (s.dec == 0 ? String.valueOf(Math.round(v)) : String.format(Locale.ROOT, "%.1f", v)) + s.suf;
+    }
 
-        if (p == null || client.interactionManager == null) {
-            hotbarSnap = null;
-            return;
-        }
+    private static String editStr(Setting s) {
+        float v = s.gf.get();
+        return s.dec == 0 ? String.valueOf(Math.round(v)) : String.format(Locale.ROOT, "%.1f", v);
+    }
 
-        ItemStack[] cur = new ItemStack[9];
-
-        for (int i = 0; i < 9; i++) {
-            cur[i] = p.getInventory().getStack(i).copy();
-        }
-
-        boolean screenBlocks = client.currentScreen instanceof BapeHackScreen;
-
-        ScreenHandler h = p.currentScreenHandler;
-
-        if (!antyKostkaEnabled || screenBlocks || hotbarSnap == null
-                || !h.getCursorStack().isEmpty()) {
-            hotbarSnap = cur;
-            return;
-        }
-
-        int changed = 0;
-
-        for (int i = 0; i < 9; i++) {
-            if (!ItemStack.areEqual(cur[i], hotbarSnap[i])) {
-                changed++;
-            }
-        }
-
-        if (changed == 0) return;
-
-        if (changed < ANTY_KOSTKA_MIN) {
-            hotbarSnap = cur;
-            return;
-        }
-
-        ItemStack[] w = cur.clone();
-        int[][] swaps = new int[9][2];
-        int n = 0;
-
-        for (int i = 0; i < 9; i++) {
-            if (ItemStack.areEqual(w[i], hotbarSnap[i])) continue;
-
-            int j = -1;
-
-            for (int k = i + 1; k < 9; k++) {
-                if (ItemStack.areEqual(w[k], hotbarSnap[i])) {
-                    j = k;
-                    break;
+    private void closeChoices(boolean instant) {
+        for (List<Setting> l : settings) {
+            for (Setting st : l) {
+                if (st.type == 4) {
+                    st.open = false;
+                    if (instant) st.expand = 0f;
                 }
             }
-
-            if (j < 0) {
-                hotbarSnap = cur;
-                return;
-            }
-
-            ItemStack tmp = w[i];
-            w[i] = w[j];
-            w[j] = tmp;
-
-            swaps[n][0] = i;
-            swaps[n][1] = j;
-            n++;
-        }
-
-        int[] slotId = new int[9];
-        Arrays.fill(slotId, -1);
-
-        for (int s = 0; s < h.slots.size(); s++) {
-            Slot sl = h.slots.get(s);
-
-            if (sl.inventory == p.getInventory() && sl.getIndex() >= 0 && sl.getIndex() < 9) {
-                slotId[sl.getIndex()] = s;
-            }
-        }
-
-        for (int i = 0; i < 9; i++) {
-            if (slotId[i] < 0) {
-                hotbarSnap = cur;
-                return;
-            }
-        }
-
-        for (int s = 0; s < n; s++) {
-            client.interactionManager.clickSlot(
-                    h.syncId,
-                    slotId[swaps[s][0]],
-                    swaps[s][1],
-                    SlotActionType.SWAP,
-                    p
-            );
         }
     }
 
-    public static String serverKey() {
-        MinecraftClient mc = MinecraftClient.getInstance();
+    private String cursor() { return (nowMs / 500) % 2 == 0 ? "|" : ""; }
 
-        if (mc.getCurrentServerEntry() != null) {
-            return mc.getCurrentServerEntry().address.toLowerCase();
-        }
+    private void drawPicker(DrawContext c, float x, float y, Setting s, float f, boolean live) {
+        if (pickSet != s) return;
 
-        return "singleplayer";
-    }
+        int rgb = MathHelper.hsvToRgb(pickH, pickS, pickV) & 0xFFFFFF;
+        float svx = x + 58, svw = 70, svh = 52;
 
-    public static int getDripDelay() {
-        return dripDelays.getOrDefault(serverKey(), dripDelayDefault);
-    }
+        box(c, x - 3, y - 3, 134, 74, 6f, 0x26000000, f);
+        outline(c, x - 3, y - 3, 134, 74, 6f, 0x22FFFFFF, f);
 
-    public static void setDripDelay(int v) {
-        dripDelays.put(serverKey(), Math.max(1, Math.min(20, v)));
-    }
-
-    private static void sendLook(ClientPlayerEntity p, float yaw, float pitch) {
-        p.networkHandler.sendPacket(new PlayerMoveC2SPacket.LookAndOnGround(
-                yaw, pitch, p.isOnGround(), p.horizontalCollision
-        ));
-    }
-
-    private static void autoDripstoneTick(MinecraftClient client) {
-        ClientPlayerEntity player = client.player;
-
-        if (dripTrap == null) {
-            if (!autoDripstoneEnabled || player == null || client.world == null
-                    || client.currentScreen != null || player.isSneaking()
-                    || !player.getMainHandStack().isOf(Items.POINTED_DRIPSTONE)
-                    || !(client.crosshairTarget instanceof BlockHitResult hit)
-                    || hit.getType() != HitResult.Type.BLOCK) {
-                dripLast = null;
-                return;
-            }
-
-            BlockPos hitPos = hit.getBlockPos();
-            BlockState hitState = client.world.getBlockState(hitPos);
-
-            BlockPos trap;
-            BlockHitResult placeHit;
-
-            if (hitState.getBlock() instanceof TrapdoorBlock) {
-                trap = hitPos;
-
-                placeHit = new BlockHitResult(
-                        new Vec3d(trap.getX() + 0.5, trap.getY(), trap.getZ() + 0.5),
-                        Direction.DOWN, trap, false
-                );
-            } else {
-                BlockPos placed = hitState.isReplaceable() ? hitPos : hitPos.offset(hit.getSide());
-                trap = placed.up();
-                placeHit = hit;
-            }
-
-            BlockState ts = client.world.getBlockState(trap);
-
-            boolean valid = ts.getBlock() instanceof TrapdoorBlock
-                    && !ts.isOf(Blocks.IRON_TRAPDOOR)
-                    && ts.get(TrapdoorBlock.HALF) == BlockHalf.BOTTOM;
-
-            if (!valid) {
-                dripLast = null;
-                return;
-            }
-
-            if (trap.equals(dripLast)) return;
-
-            dripTrap = trap;
-            dripHit = placeHit;
-            dripLast = trap;
-            dripStage = 0;
-            dripTimer = 1;
-            return;
-        }
-
-        if (!autoDripstoneEnabled || player == null || client.world == null
-                || client.interactionManager == null || client.currentScreen != null
-                || player.isSneaking()) {
-
-            if (player != null && dripStage >= 3) {
-                sendLook(player, player.getYaw(), player.getPitch());
-            }
-
-            dripTrap = null;
-            dripStage = 0;
-            return;
-        }
-
-        if (--dripTimer > 0) return;
-
-        BlockHitResult onTrap = new BlockHitResult(
-                new Vec3d(dripTrap.getX() + 0.5, dripTrap.getY() + 0.5, dripTrap.getZ() + 0.5),
-                Direction.UP, dripTrap, false
-        );
-
-        switch (dripStage) {
-            case 0 -> {
-                client.interactionManager.interactBlock(player, Hand.MAIN_HAND, dripHit);
-                player.swingHand(Hand.MAIN_HAND);
-                dripStage = 1;
-                dripTimer = getDripDelay();
-            }
-
-            case 1 -> {
-                Vec3d eye = player.getEyePos();
-
-                double dx = dripTrap.getX() + 0.5 - eye.x;
-                double dy = dripTrap.getY() + 0.5 - eye.y;
-                double dz = dripTrap.getZ() + 0.5 - eye.z;
-
-                float yaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
-                float pitch = (float) -Math.toDegrees(
-                        Math.atan2(dy, Math.sqrt(dx * dx + dz * dz))
-                );
-
-                sendLook(player, yaw, pitch);
-                client.interactionManager.interactBlock(player, Hand.MAIN_HAND, onTrap);
-
-                dripStage = 2;
-                dripTimer = getDripDelay();
-            }
-
-            case 2 -> {
-                client.interactionManager.interactBlock(player, Hand.MAIN_HAND, onTrap);
-                dripStage = 3;
-                dripTimer = getDripDelay();
-            }
-
-            default -> {
-                sendLook(player, player.getYaw(), player.getPitch());
-                dripTrap = null;
-                dripStage = 0;
-            }
-        }
-    }
-
-    private static void pearlSim(Trail t, ClientWorld world, Entity e, Vec3d pos, Vec3d vel) {
-        List<Vec3d> out = new ArrayList<>();
-        Vec3d p = pos;
-        Vec3d v = vel;
-
-        t.hitBlock = false;
-        t.landNormal = null;
-
-        int minY = world.getBottomY() - 16;
-
-        for (int i = 0; i < 1200; i++) {
-            Vec3d next = p.add(v);
-
-            if (!world.isChunkLoaded(MathHelper.floor(next.x) >> 4, MathHelper.floor(next.z) >> 4)) break;
-
-            BlockHitResult hit = world.raycast(new RaycastContext(
-                    p, next, RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.NONE, e
-            ));
-
-            if (hit.getType() != HitResult.Type.MISS) {
-                out.add(hit.getPos());
-                t.hitBlock = true;
-                t.landNormal = Vec3d.of(hit.getSide().getVector());
-                break;
-            }
-
-            out.add(next);
-
-            boolean water = world.getFluidState(BlockPos.ofFloored(next)).isIn(FluidTags.WATER);
-            v = v.multiply(water ? 0.8 : 0.99).add(0.0, -0.03, 0.0);
-            p = next;
-
-            if (next.y < minY) break;
-        }
-
-        t.future = out;
-        t.landing = out.isEmpty() ? pos : out.get(out.size() - 1);
-    }
-
-    private static double pearlCr(double a, double b, double c, double d, double u) {
-        double u2 = u * u, u3 = u2 * u;
-        return 0.5 * (2 * b + (c - a) * u + (2 * a - 5 * b + 4 * c - d) * u2 + (3 * b - a - 3 * c + d) * u3);
-    }
-
-    private static void pearlSmooth(Trail t) {
-        t.dirty = false;
-
-        List<Vec3d> path = new ArrayList<>(t.flown.size() + t.future.size());
-        path.addAll(t.flown);
-
-        for (int i = t.idx; i < t.future.size(); i++) {
-            path.add(t.future.get(i));
-        }
-
-        int n = path.size();
-
-        if (n < 2) {
-            t.smooth = null;
-            return;
-        }
-
-        int sub = 3;
-        Vec3d[] out = new Vec3d[(n - 1) * sub + 1];
-        int k = 0;
-
-        for (int i = 0; i < n - 1; i++) {
-            Vec3d p0 = path.get(Math.max(0, i - 1));
-            Vec3d p1 = path.get(i);
-            Vec3d p2 = path.get(i + 1);
-            Vec3d p3 = path.get(Math.min(n - 1, i + 2));
-
-            for (int s = 0; s < sub; s++) {
-                double u = s / (double) sub;
-
-                out[k++] = new Vec3d(
-                        pearlCr(p0.x, p1.x, p2.x, p3.x, u),
-                        pearlCr(p0.y, p1.y, p2.y, p3.y, u),
-                        pearlCr(p0.z, p1.z, p2.z, p3.z, u)
-                );
-            }
-        }
-
-        out[k] = path.get(n - 1);
-
-        Vec3d[] tg = new Vec3d[out.length];
-        Vec3d last = new Vec3d(0.0, -1.0, 0.0);
-
-        for (int i = 0; i < out.length; i++) {
-            Vec3d d = out[Math.min(out.length - 1, i + 1)].subtract(out[Math.max(0, i - 1)]);
-
-            if (d.lengthSquared() > 1.0E-12) last = d.normalize();
-
-            tg[i] = last;
-        }
-
-        t.smooth = out;
-        t.tang = tg;
-    }
-
-    private static void pearlTick(MinecraftClient client) {
-        if (!pearlTrackerEnabled || client.world == null) {
-            activeTrails.clear();
-            allTrails.clear();
-            return;
-        }
-
-        ClientWorld world = client.world;
-        long now = Util.getMeasuringTimeMs();
-
-        allTrails.removeIf(tr -> now > tr.expire);
-
-        Set<Integer> seen = new HashSet<>();
-
-        for (Entity e : world.getEntities()) {
-            if (!(e instanceof EnderPearlEntity)) continue;
-
-            int id = e.getId();
-            Vec3d pos = e.getPos();
-            Trail t = activeTrails.get(id);
-
-            seen.add(id);
-
-            if (t == null) {
-                t = new Trail();
-                t.origin = pos;
-                t.flown.add(pos);
-                pearlSim(t, world, e, pos, e.getVelocity());
-                activeTrails.put(id, t);
-                allTrails.add(t);
-                continue;
-            }
-
-            t.idx++;
-
-            Vec3d expected = t.idx - 1 < t.future.size() ? t.future.get(t.idx - 1) : null;
-
-            t.flown.add(pos);
-            t.dirty = true;
-
-            if (expected == null || expected.squaredDistanceTo(pos) > 2.25) {
-                pearlSim(t, world, e, pos, e.getVelocity());
-                t.idx = 0;
-            }
-        }
-
-        Iterator<Map.Entry<Integer, Trail>> it = activeTrails.entrySet().iterator();
-
-        while (it.hasNext()) {
-            Map.Entry<Integer, Trail> en = it.next();
-
-            if (seen.contains(en.getKey())) continue;
-
-            Trail t = en.getValue();
-            t.expire = now + Math.max(0, t.future.size() - t.idx) * 50L + (long) (pearlDuration * 1000L);
-            it.remove();
-        }
-    }
-
-    private static float pearlFade(Trail t, long now) {
-        if (t.expire == Long.MAX_VALUE) return 1f;
-        return Math.max(0f, Math.min(1f, (t.expire - now) / 1500f));
-    }
-
-    private static void renderTrails(WorldRenderContext ctx) {
-        if (!pearlTrackerEnabled) return;
-
-        Vec3d cam = ctx.camera().getPos();
-        pearlProj.set(ctx.projectionMatrix());
-        ctx.camera().getRotation().conjugate(pearlCamInv);
-        pearlCam = cam;
-
-        if (allTrails.isEmpty()) return;
-
-        MatrixStack ms = ctx.matrixStack();
-        VertexConsumerProvider vcp = ctx.consumers();
-
-        if (ms == null || vcp == null) return;
-
-        RenderLayer layer = RenderLayer.getDebugQuads();
-        VertexConsumer vc = vcp.getBuffer(layer);
-        Matrix4f m = ms.peek().getPositionMatrix();
-        long now = Util.getMeasuringTimeMs();
-
-        int r = (pearlColor >> 16) & 255;
-        int g = (pearlColor >> 8) & 255;
-        int b = pearlColor & 255;
-        int baseA = Math.max(4, (pearlColor >>> 24) & 255);
-
-        for (Trail t : allTrails) {
-            if (t.dirty) pearlSmooth(t);
-
-            int a = (int) (baseA * pearlFade(t, now));
-
-            if (a < 2) continue;
-
-            if (t.smooth != null) pearlRibbon(vc, m, t, cam, r, g, b, a);
-            if (t.hitBlock && t.landing != null) pearlRing(vc, m, t, cam, r, g, b, a);
-        }
-
-        if (vcp instanceof VertexConsumerProvider.Immediate imm) {
-            imm.draw(layer);
-        }
-    }
-
-    private static void pearlVert(VertexConsumer vc, Matrix4f m, float[] f, int o, int r, int g, int b, int a) {
-        vc.vertex(m, f[o], f[o + 1], f[o + 2]).color(r, g, b, a);
-    }
-
-    private static void pearlRibbon(VertexConsumer vc, Matrix4f m, Trail t, Vec3d cam, int r, int g, int b, int a) {
-        Vec3d[] s = t.smooth;
-        Vec3d[] tg = t.tang;
-        int n = s.length;
-
-        if (pearlBuf.length < n * 9) pearlBuf = new float[n * 9];
-
-        float[] f = pearlBuf;
-        double base = 0.012 * pearlThickness;
-        double px = 0.0, py = 1.0, pz = 0.0;
+        int px0 = R(svx), px1 = R(svx + svw), py0 = R(y), py1 = R(y + svh);
+        int pw = px1 - px0;
+        int n = Math.max(1, Math.min(pw, 72));
 
         for (int i = 0; i < n; i++) {
-            double rx = s[i].x - cam.x, ry = s[i].y - cam.y, rz = s[i].z - cam.z;
-            double dist = Math.sqrt(rx * rx + ry * ry + rz * rz);
+            int top = 0xFF000000 | (MathHelper.hsvToRgb(pickH, (i + 0.5f) / n, 1f) & 0xFFFFFF);
+            c.fillGradient(px0 + i * pw / n, py0, px0 + (i + 1) * pw / n, py1, col(top, f), col(0xFF000000, f));
+        }
 
-            double sx = tg[i].y * rz - tg[i].z * ry;
-            double sy = tg[i].z * rx - tg[i].x * rz;
-            double sz = tg[i].x * ry - tg[i].y * rx;
-            double sl = Math.sqrt(sx * sx + sy * sy + sz * sz);
+        outline(c, svx, y, svw, svh, 0f, 0x66FFFFFF, f);
 
-            if (sl > 1.0E-6) {
-                px = sx / sl;
-                py = sy / sl;
-                pz = sz / sl;
+        float kx = Math.max(svx + 3, Math.min(svx + svw - 3, svx + pickS * svw));
+        float ky = Math.max(y + 3, Math.min(y + svh - 3, y + (1f - pickV) * svh));
+
+        box(c, kx - 4, ky - 4, 8, 8, 4f, 0xFFFFFFFF, f);
+        box(c, kx - 2.5f, ky - 2.5f, 5, 5, 2.5f, 0xFF000000 | rgb, f);
+
+        if (s.alpha) {
+            int ax0 = R(x + 48), ax1 = R(x + 54);
+            c.fill(ax0, py0, ax1, py1, col(0xFF3A3D44, f));
+            c.fillGradient(ax0, py0, ax1, py1, col(0xFF000000 | rgb, f), col(0x08000000 | rgb, f));
+            outline(c, x + 48, y, 6, svh, 0f, 0x66FFFFFF, f);
+            box(c, x + 45.5f, y + (1f - pickA / 255f) * (svh - 4), 11, 4, 2f, 0xFFFFFFFF, f);
+        }
+
+        int hx0 = R(x), hw = R(x + 128) - hx0, hy0 = R(y + 60), hy1 = R(y + 66);
+        int hn = Math.max(1, Math.min(hw, 96));
+
+        for (int i = 0; i < hn; i++) {
+            int hc = 0xFF000000 | (MathHelper.hsvToRgb((i + 0.5f) / hn, 1f, 1f) & 0xFFFFFF);
+            c.fill(hx0 + i * hw / hn, hy0, hx0 + (i + 1) * hw / hn, hy1, col(hc, f));
+        }
+
+        outline(c, x, y + 60, 128, 6, 0f, 0x66FFFFFF, f);
+        box(c, x + pickH * 127f - 2f, y + 58, 4, 10, 2f, 0xFFFFFFFF, f);
+
+        String[] names = {"R", "G", "B", "A"};
+        int[] vals = {(rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, pickA};
+
+        for (int k = 0; k < (s.alpha ? 4 : 3); k++) {
+            float fy = y + k * 13;
+            boolean ed = editS == s && editKind == 3 && editCh == k;
+
+            txt(c, names[k], x + 1, fy + 1.5f, TEXT_DIM, f);
+            box(c, x + 9, fy, 34, 11, 3.5f, ed ? ((0x50 << 24) | acc()) : 0x22FFFFFF, f);
+            outline(c, x + 9, fy, 34, 11, 3.5f, ed ? ((0xC8 << 24) | acc()) : 0x34FFFFFF, f);
+
+            String v = ed ? buf + cursor() : String.valueOf(vals[k]);
+            txt(c, v, x + 9 + (34 - tw(v)) / 2f, fy + 1.5f, TEXT, f);
+
+            if (live) hits.add(new Hit(x + 9, fy, 34, 11, 9, k, 0));
+        }
+
+        if (live) {
+            if (s.alpha) hits.add(new Hit(x + 46, y, 10, svh, 8, 0, 0));
+            hits.add(new Hit(svx, y, svw, svh, 6, 0, 0));
+            hits.add(new Hit(x, y + 58, 128, 10, 7, 0, 0));
+        }
+    }
+
+    private void applyPick() {
+        if (pickSet == null) return;
+        int a = pickSet.alpha ? pickA : 255;
+        pickSet.sc.accept((a << 24) | (MathHelper.hsvToRgb(pickH, pickS, pickV) & 0xFFFFFF));
+    }
+
+    private void openPicker(Setting s) {
+        int argb = s.gc.getAsInt();
+        float[] h = toHsv(argb & 0xFFFFFF);
+        pickSet = s;
+        pickH = h[0]; pickS = h[1]; pickV = h[2];
+        pickA = s.alpha ? (argb >>> 24) & 255 : 255;
+    }
+
+    private void startEdit(int kind, Setting s, int ch, String initial) {
+        editS = s; editKind = kind; editCh = ch;
+        buf.setLength(0);
+        buf.append(initial);
+    }
+
+    private void commitEdit() {
+        if (editS == null) return;
+
+        Setting s = editS;
+        int kind = editKind;
+        editS = null;
+
+        try {
+            if (kind == 1) {
+                float v = Math.max(s.min, Math.min(s.max, Float.parseFloat(buf.toString().replace(',', '.'))));
+                if (s.dec == 0) v = Math.round(v);
+                s.sf.accept(v);
+            } else if (kind == 3) {
+                int v = Math.max(0, Math.min(255, Integer.parseInt(buf.toString())));
+                int rgb = MathHelper.hsvToRgb(pickH, pickS, pickV) & 0xFFFFFF;
+                int[] ch = {(rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255};
+
+                if (editCh == 3) {
+                    pickA = Math.max(4, v);
+                } else {
+                    ch[editCh] = v;
+                    float[] h = toHsv((ch[0] << 16) | (ch[1] << 8) | ch[2]);
+                    pickH = h[0]; pickS = h[1]; pickV = h[2];
+                }
+
+                applyPick();
+            }
+        } catch (NumberFormatException ignored) {
+        }
+    }
+
+    private void sliderTo(Setting s, Hit h, double mx) {
+        float f = (float) clamp01((mx - h.x - 2) / (double) (h.w - 4));
+        float v = s.min + f * (s.max - s.min);
+        if (s.step > 0) v = Math.round(v / s.step) * s.step;
+        s.sf.accept(Math.max(s.min, Math.min(s.max, v)));
+    }
+
+    private void dragPicker(double mx, double my) {
+        Hit h = dragHit;
+        if (h == null || pickSet == null) return;
+
+        switch (dragKind) {
+            case 6 -> {
+                pickS = (float) clamp01((mx - h.x) / h.w);
+                pickV = (float) (1.0 - clamp01((my - h.y) / h.h));
+            }
+            case 7 -> pickH = (float) Math.min(0.999, clamp01((mx - h.x) / h.w));
+            case 8 -> pickA = Math.max(4, (int) Math.round((1.0 - clamp01((my - h.y) / h.h)) * 255));
+            default -> { return; }
+        }
+
+        applyPick();
+    }
+
+    @Override
+    public boolean mouseClicked(double mxG, double myG, int button) {
+        if (closing) return true;
+        commitEdit();
+
+        double mx = mxG / fit, my = myG / fit;
+
+        Hit hit = null;
+
+        for (int i = hits.size() - 1; i >= 0; i--) {
+            Hit h = hits.get(i);
+
+            if (in(mx, my, h.x, h.y, h.w, h.h)) {
+                hit = h;
+                break;
+            }
+        }
+
+        if (bindingId >= 0 && !(hit != null && hit.kind == 1 && button == 2)) bindingId = -1;
+
+        if (hit == null) {
+            if (button == 0 && BapeHackClient.logoEnabled && inLogo(mxG, myG)) {
+                dragLogo = true;
+                logoGrabX = (float) mxG - (LOGO_MARGIN + logoCurX);
+                logoGrabY = (float) myG - (LOGO_MARGIN + logoCurY);
+                return true;
             }
 
-            double w = base * (1.0 + dist * 0.05);
-            double ox = px * w, oy = py * w, oz = pz * w;
-            int o = i * 9;
-
-            f[o] = (float) (rx - ox);
-            f[o + 1] = (float) (ry - oy);
-            f[o + 2] = (float) (rz - oz);
-            f[o + 3] = (float) rx;
-            f[o + 4] = (float) ry;
-            f[o + 5] = (float) rz;
-            f[o + 6] = (float) (rx + ox);
-            f[o + 7] = (float) (ry + oy);
-            f[o + 8] = (float) (rz + oz);
+            if (button == 1 && wantOpen) collapse();
+            return true;
         }
 
-        for (int i = 0; i < n - 1; i++) {
-            int o = i * 9;
-            int p = o + 9;
+        if (hit.kind == 20) {
+            if (button == 0) {
+                dragCat = hit.a;
+                dragGrabX = (float) mx - (baseX0 + hit.a * (CW + GAP) + curX[hit.a]);
+                dragGrabY = (float) my - (baseY0 + curY[hit.a]);
+            }
 
-            pearlVert(vc, m, f, o, r, g, b, 0);
-            pearlVert(vc, m, f, o + 3, r, g, b, a);
-            pearlVert(vc, m, f, p + 3, r, g, b, a);
-            pearlVert(vc, m, f, p, r, g, b, 0);
-
-            pearlVert(vc, m, f, o + 3, r, g, b, a);
-            pearlVert(vc, m, f, o + 6, r, g, b, 0);
-            pearlVert(vc, m, f, p + 6, r, g, b, 0);
-            pearlVert(vc, m, f, p + 3, r, g, b, a);
-        }
-    }
-
-    private static void quadVertex(
-            VertexConsumer vc, Matrix4f m, Vec3d v,
-            int r, int g, int b, int a
-    ) {
-        vc.vertex(m, (float) v.x, (float) v.y, (float) v.z).color(r, g, b, a);
-    }
-
-    private static void pearlRing(VertexConsumer vc, Matrix4f m, Trail t, Vec3d cam, int r, int g, int b, int a) {
-        Vec3d nrm = t.landNormal != null ? t.landNormal : new Vec3d(0.0, 1.0, 0.0);
-        Vec3d ref = Math.abs(nrm.y) > 0.9 ? new Vec3d(1.0, 0.0, 0.0) : new Vec3d(0.0, 1.0, 0.0);
-        Vec3d u = nrm.crossProduct(ref).normalize();
-        Vec3d v = nrm.crossProduct(u);
-        Vec3d c = t.landing.add(nrm.multiply(0.03)).subtract(cam);
-
-        double wd = 0.09 * (1.0 + c.length() * 0.04);
-        double ro = 0.5 + wd * 0.5;
-        double ri = Math.max(0.0, ro - wd);
-        int seg = 32;
-
-        for (int i = 0; i < seg; i++) {
-            double a0 = Math.PI * 2.0 * i / seg;
-            double a1 = Math.PI * 2.0 * (i + 1) / seg;
-            double c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
-
-            quadVertex(vc, m, c.add(u.multiply(c0 * ro)).add(v.multiply(s0 * ro)), r, g, b, a);
-            quadVertex(vc, m, c.add(u.multiply(c1 * ro)).add(v.multiply(s1 * ro)), r, g, b, a);
-            quadVertex(vc, m, c.add(u.multiply(c1 * ri)).add(v.multiply(s1 * ri)), r, g, b, a);
-            quadVertex(vc, m, c.add(u.multiply(c0 * ri)).add(v.multiply(s0 * ri)), r, g, b, a);
-        }
-    }
-
-    private static void pearlDiamond(DrawContext ctx, int cx, int cy, int rad, int color) {
-        for (int dy = -rad; dy <= rad; dy++) {
-            int hw = rad - Math.abs(dy);
-            ctx.fill(cx - hw, cy + dy, cx + hw + 1, cy + dy + 1, color);
-        }
-    }
-
-    private static void pearlMarker(DrawContext ctx, MinecraftClient mc, Vec3d p, boolean big, float fade, int sw, int sh) {
-        double dx = p.x - pearlCam.x, dy = p.y - pearlCam.y, dz = p.z - pearlCam.z;
-        double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-
-        if (!big && dist < 6.0) return;
-
-        pearlV3.set((float) dx, (float) dy, (float) dz);
-        pearlCamInv.transform(pearlV3);
-        pearlV4.set(pearlV3.x, pearlV3.y, pearlV3.z, 1f);
-        pearlProj.transform(pearlV4);
-
-        boolean front = pearlV4.w > 0f;
-        float aw = Math.max(Math.abs(pearlV4.w), 1.0E-6f);
-        float x = (pearlV4.x / aw * 0.5f + 0.5f) * sw;
-        float y = (0.5f - pearlV4.y / aw * 0.5f) * sh;
-
-        int margin = 14;
-        int a = Math.max(0, Math.min(255, (int) (255 * fade)));
-        int col = (a << 24) | (pearlColor & 0xFFFFFF);
-        int shade = (a * 3 / 5) << 24;
-        int white = (a << 24) | 0xFFFFFF;
-        String label = (int) dist + "m";
-
-        if (front && x >= margin && x <= sw - margin && y >= margin && y <= sh - margin) {
-            int xi = Math.round(x), yi = Math.round(y);
-            int rad = big ? 4 : 2;
-
-            pearlDiamond(ctx, xi, yi, rad + 1, shade);
-            pearlDiamond(ctx, xi, yi, rad, col);
-            ctx.drawCenteredTextWithShadow(mc.textRenderer, label, xi, yi - rad - 11, white);
-            return;
+            return true;
         }
 
-        float ddx = x - sw / 2f, ddy = y - sh / 2f;
+        if (hit.kind == 1) {
+            int id = hit.a;
 
-        if (Math.abs(ddx) < 1.0E-3f && Math.abs(ddy) < 1.0E-3f) ddy = 1f;
+            if (button == 0) {
+                if (id == 8) this.close();
+                else BapeHackClient.toggle(id);
+            } else if (button == 1) {
+                if (settings.get(id).isEmpty()) {
+                    shake[id] = Util.getMeasuringTimeMs();
+                } else if (openMod == id && wantOpen) {
+                    collapse();
+                } else {
+                    openMod = id;
+                    wantOpen = true;
+                    openAnim = 0f;
+                    openColor = -1;
+                    pickSet = null;
+                    closeChoices(true);
+                }
+            } else if (button == 2) {
+                bindingId = id;
+            }
 
-        float tx = (sw / 2f - margin) / Math.max(Math.abs(ddx), 1.0E-3f);
-        float ty = (sh / 2f - margin) / Math.max(Math.abs(ddy), 1.0E-3f);
-        float k = Math.min(tx, ty);
-        float ax = sw / 2f + ddx * k, ay = sh / 2f + ddy * k;
-        float len = (float) Math.sqrt(ddx * ddx + ddy * ddy);
-        float ux = ddx / len, uy = ddy / len;
-
-        MatrixStack ms = ctx.getMatrices();
-        ms.push();
-        ms.translate(ax, ay, 0f);
-        ms.multiply(RotationAxis.POSITIVE_Z.rotation((float) Math.atan2(ux, -uy)));
-
-        for (int r = -1; r < 10; r++) {
-            int hw = r / 2 + 1;
-            ctx.fill(-hw, -5 + r, hw + 1, -4 + r, shade);
+            return true;
         }
 
-        for (int r = 0; r < 9; r++) {
-            int hw = r / 2;
-            ctx.fill(-hw, -4 + r, hw + 1, -3 + r, col);
+        if (button != 0 || openMod < 0) return true;
+
+        List<Setting> list = settings.get(openMod);
+
+        switch (hit.kind) {
+            case 2 -> {
+                Setting s = list.get(hit.a);
+                s.sb.accept(!s.gb.getAsBoolean());
+            }
+            case 3 -> {
+                Setting s = list.get(hit.a);
+                dragKind = 3; dragHit = hit; dragSet = s;
+                sliderTo(s, hit, mx);
+            }
+            case 4 -> {
+                Setting s = list.get(hit.a);
+                startEdit(1, s, 0, editStr(s));
+            }
+            case 5 -> {
+                if (openColor == hit.a) {
+                    openColor = -1;
+                } else {
+                    openColor = hit.a;
+                    openPicker(list.get(hit.a));
+                }
+            }
+            case 6, 7, 8 -> {
+                dragKind = hit.kind; dragHit = hit;
+                dragPicker(mx, my);
+            }
+            case 9 -> {
+                int rgb = MathHelper.hsvToRgb(pickH, pickS, pickV) & 0xFFFFFF;
+                int[] vals = {(rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, pickA};
+                startEdit(3, pickSet, hit.a, String.valueOf(vals[hit.a]));
+            }
+            case 10 -> {
+                Setting s = list.get(hit.a);
+                startEdit(2, s, 0, s.gs.get());
+            }
+            case 11 -> {
+                Setting s = list.get(hit.a);
+                s.open = !s.open;
+            }
+            case 12 -> list.get(hit.a).si.accept(hit.b);
+            default -> { }
         }
-
-        ms.pop();
-
-        ctx.drawCenteredTextWithShadow(mc.textRenderer, label, Math.round(ax - ux * 22f), Math.round(ay - uy * 14f) - 4, white);
-    }
-
-    private static void renderPearlMarkers(DrawContext ctx) {
-        if (!pearlTrackerEnabled || !pearlMarkers || allTrails.isEmpty() || pearlCam == null) return;
-
-        MinecraftClient mc = MinecraftClient.getInstance();
-
-        if (mc.player == null || mc.options.hudHidden) return;
-
-        int sw = ctx.getScaledWindowWidth(), sh = ctx.getScaledWindowHeight();
-        long now = Util.getMeasuringTimeMs();
-
-        for (Trail t : allTrails) {
-            float fade = pearlFade(t, now);
-
-            if (fade <= 0.02f) continue;
-
-            if (t.landing != null) pearlMarker(ctx, mc, t.landing, true, fade, sw, sh);
-            if (t.origin != null) pearlMarker(ctx, mc, t.origin, false, fade, sw, sh);
-        }
-    }
-
-    public static boolean armorHoverClick(Slot slot) {
-        if (!armorHoverEnabled || slot == null) return false;
-
-        MinecraftClient mc = MinecraftClient.getInstance();
-
-        if (mc.player == null || mc.interactionManager == null) return false;
-        if (!(mc.currentScreen instanceof InventoryScreen)) return false;
-        if (!(mc.player.currentScreenHandler instanceof PlayerScreenHandler h)) return false;
-        if (!h.getCursorStack().isEmpty()) return false;
-        if (slot.inventory != mc.player.getInventory() || slot.getIndex() > 35) return false;
-
-        ItemStack stack = slot.getStack();
-
-        if (stack.isEmpty()) return false;
-
-        EquipmentSlot es = mc.player.getPreferredEquipmentSlot(stack);
-
-        int armorId = switch (es) {
-            case HEAD -> 5;
-            case CHEST -> 6;
-            case LEGS -> 7;
-            case FEET -> 8;
-            default -> -1;
-        };
-
-        if (armorId < 0 || !h.getSlot(armorId).hasStack()) return false;
-
-        mc.interactionManager.clickSlot(h.syncId, slot.id, 0, SlotActionType.PICKUP, mc.player);
-        mc.interactionManager.clickSlot(h.syncId, armorId, 0, SlotActionType.PICKUP, mc.player);
-        mc.interactionManager.clickSlot(h.syncId, slot.id, 0, SlotActionType.PICKUP, mc.player);
 
         return true;
     }
 
-    public static boolean isEnabled(int id) {
-        return switch (id) {
-            case 0 -> hideEntityEnabled;
-            case 1 -> antyItemFrameEnabled;
-            case 2 -> nameProtectEnabled;
-            case 3 -> swingThroughEnabled;
-            case 4 -> autoDripstoneEnabled;
-            case 5 -> antyKostkaEnabled;
-            case 6 -> pearlTrackerEnabled;
-            case 7 -> armorHoverEnabled;
-            case 9 -> autoZmiankaEnabled;
-            default -> false;
-        };
+    private void collapse() {
+        wantOpen = false;
+        openColor = -1;
+        editS = null;
+        closeChoices(false);
     }
 
-    public static void toggle(int id) {
-        boolean now = !isEnabled(id);
-
-        switch (id) {
-            case 0 -> hideEntityEnabled = now;
-            case 1 -> antyItemFrameEnabled = now;
-            case 2 -> nameProtectEnabled = now;
-            case 3 -> swingThroughEnabled = now;
-            case 4 -> autoDripstoneEnabled = now;
-            case 5 -> antyKostkaEnabled = now;
-            case 6 -> pearlTrackerEnabled = now;
-            case 7 -> armorHoverEnabled = now;
-            case 9 -> autoZmiankaEnabled = now;
-            default -> {
-                return;
-            }
+    @Override
+    public boolean mouseDragged(double mx, double my, int button, double dx, double dy) {
+        if (button == 0 && dragLogo) {
+            BapeHackClient.logoX = (float) mx - logoGrabX - LOGO_MARGIN;
+            BapeHackClient.logoY = (float) my - logoGrabY - LOGO_MARGIN;
+            return true;
         }
-
-        if (id >= 0 && id < MODULE_NAMES.length) {
-            notices.add(new Notice(MODULE_NAMES[id], now, Util.getMeasuringTimeMs()));
-
-            if (notices.size() > 8) {
-                notices.remove(0);
-            }
-        }
-    }
-
-    public static String keyName(int code) {
-        return InputUtil.Type.KEYSYM.createFromCode(code).getLocalizedText().getString();
-    }
-
-    private static void renderNotice(DrawContext ctx) {
-        if (notices.isEmpty()) return;
-
-        MinecraftClient mc = MinecraftClient.getInstance();
-
-        if (mc.player == null || mc.options.hudHidden) return;
-
-        long now = Util.getMeasuringTimeMs();
-
-        notices.removeIf(n -> now - n.start >= NOTICE_HOLD_MS + NOTICE_FADE_MS);
-
-        int baseY = ctx.getScaledWindowHeight() - 72;
-        int count = notices.size();
-
-        for (int i = 0; i < count; i++) {
-            Notice n = notices.get(i);
-            long age = now - n.start;
-
-            int a = 255;
-
-            if (age > NOTICE_HOLD_MS) {
-                a = (int) (255 * (
-                        1.0f - (age - NOTICE_HOLD_MS) / (float) NOTICE_FADE_MS
-                ));
-            }
-
-            if (a < 12) continue;
-
-            int white = (a << 24) | 0xFFFFFF;
-            int state = (a << 24) | (n.on ? 0x55FF55 : 0xFF5555);
-
-            String left = n.name + " - ";
-            String right = n.on ? "ON" : "OFF";
-
-            int total = mc.textRenderer.getWidth(left) + mc.textRenderer.getWidth(right);
-            int x = (ctx.getScaledWindowWidth() - total) / 2;
-            int y = baseY - (count - 1 - i) * 11;
-
-            ctx.drawTextWithShadow(mc.textRenderer, left, x, y, white);
-            ctx.drawTextWithShadow(
-                    mc.textRenderer,
-                    right,
-                    x + mc.textRenderer.getWidth(left),
-                    y,
-                    state
-            );
-        }
-    }
-
-    private static boolean holdsWeapon() {
-        MinecraftClient mc = MinecraftClient.getInstance();
-
-        return mc.player != null
-                && (mc.player.getMainHandStack().isIn(ItemTags.SWORDS)
-                || mc.player.getMainHandStack().isIn(ItemTags.AXES));
-    }
-
-    public static void updateSwingScan() {
-        swingScan = (swingThroughEnabled && holdsWeapon())
-                || (hideEntityEnabled && hideBanners);
-    }
-
-    public static boolean isSwingBlock(BlockState s) {
-        if (hideEntityEnabled && hideBanners
-                && s.getBlock() instanceof net.minecraft.block.AbstractBannerBlock) {
+        
+        if (button == 0 && dragCat >= 0) {
+            OFF_X[dragCat] = (float) (mx / fit) - dragGrabX - (baseX0 + dragCat * (CW + GAP));
+            OFF_Y[dragCat] = (float) (my / fit) - dragGrabY - baseY0;
             return true;
         }
 
-        if (swingThroughEnabled && holdsWeapon()) {
-            return s.isOf(Blocks.COBWEB)
-                    || s.isOf(Blocks.SHORT_GRASS)
-                    || s.isOf(Blocks.TALL_GRASS)
-                    || s.isOf(Blocks.FERN)
-                    || s.isOf(Blocks.LARGE_FERN);
+        if (button == 0 && dragKind != 0) {
+            double ux = mx / fit, uy = my / fit;
+
+            if (dragKind == 3 && dragSet != null) sliderTo(dragSet, dragHit, ux);
+            else dragPicker(ux, uy);
+
+            return true;
         }
 
-        return false;
+        return super.mouseDragged(mx, my, button, dx, dy);
     }
 
-    public static String protectNames(String s) {
-        if (!nameProtectEnabled || s == null) return s;
-
-        String hide = nameHide;
-
-        if (hide.isEmpty() || s.length() < hide.length()) return s;
-
-        MinecraftClient mc = MinecraftClient.getInstance();
-
-        if (mc != null && mc.currentScreen instanceof BapeHackScreen) return s;
-
-        Pattern p = namePattern;
-
-        if (p == null || !hide.equals(patternFor)) {
-            p = Pattern.compile(Pattern.quote(hide), Pattern.CASE_INSENSITIVE);
-            namePattern = p;
-            patternFor = hide;
-        }
-
-        return p.matcher(s).replaceAll(Matcher.quoteReplacement(nameReplace));
+    @Override
+    public boolean mouseReleased(double mx, double my, int button) {
+        dragLogo = false;
+        dragCat = -1;
+        dragKind = 0;
+        dragHit = null;
+        dragSet = null;
+        return super.mouseReleased(mx, my, button);
     }
 
-    private static Path configPath() {
-        return FabricLoader.getInstance().getConfigDir().resolve("bapehack.properties");
+    @Override
+    public boolean charTyped(char chr, int modifiers) {
+        if (editS == null) return super.charTyped(chr, modifiers);
+
+        if (editKind == 1) {
+            if ((Character.isDigit(chr) || chr == '.' || chr == ',') && buf.length() < 6) buf.append(chr);
+        } else if (editKind == 3) {
+            if (Character.isDigit(chr) && buf.length() < 3) buf.append(chr);
+        } else if (chr >= 32 && buf.length() < editS.maxLen) {
+            buf.append(chr);
+            editS.ss.accept(buf.toString());
+        }
+
+        return true;
     }
 
-    public static void saveConfig() {
-        Properties p = new Properties();
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (editS != null) {
+            if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
+                commitEdit();
+            } else if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+                editS = null;
+            } else if (keyCode == GLFW.GLFW_KEY_BACKSPACE && buf.length() > 0) {
+                buf.setLength(buf.length() - 1);
+                if (editKind == 2) editS.ss.accept(buf.toString());
+            }
 
-        p.setProperty("hideEntityEnabled", String.valueOf(hideEntityEnabled));
-        p.setProperty("hideMinecarts", String.valueOf(hideMinecarts));
-        p.setProperty("noMinecartHit", String.valueOf(noMinecartHit));
-        p.setProperty("hidePaintings", String.valueOf(hidePaintings));
-        p.setProperty("hideBanners", String.valueOf(hideBanners));
-        p.setProperty("antyItemFrameEnabled", String.valueOf(antyItemFrameEnabled));
-        p.setProperty("antyFrame", String.valueOf(antyFrame));
-        p.setProperty("antyPot", String.valueOf(antyPot));
-
-        p.setProperty("nameProtectEnabled", String.valueOf(nameProtectEnabled));
-        p.setProperty("nameHide", nameHide);
-        p.setProperty("nameReplace", nameReplace);
-
-        p.setProperty("swingThroughEnabled", String.valueOf(swingThroughEnabled));
-        p.setProperty("autoDripstoneEnabled", String.valueOf(autoDripstoneEnabled));
-
-        p.setProperty("antyKostkaEnabled", String.valueOf(antyKostkaEnabled));
-
-        p.setProperty("pearlTrackerEnabled", String.valueOf(pearlTrackerEnabled));
-        p.setProperty("pearlColor", String.format("%08X", pearlColor));
-        p.setProperty("guiColor", String.format("%08X", guiColor));
-        p.setProperty("pearlThickness", String.valueOf(pearlThickness));
-        p.setProperty("pearlDuration", String.valueOf(pearlDuration));
-        p.setProperty("pearlMarkers", String.valueOf(pearlMarkers));
-
-        p.setProperty("armorHoverEnabled", String.valueOf(armorHoverEnabled));
-        p.setProperty("dripDelayDefault", String.valueOf(dripDelayDefault));
-
-        p.setProperty("autoZmiankaEnabled", String.valueOf(autoZmiankaEnabled));
-        p.setProperty("zmiankaMode", String.valueOf(zmiankaMode));
-        p.setProperty("zmiankaPercent", String.valueOf(zmiankaPercent));
-        p.setProperty("zmiankaRate", String.valueOf(zmiankaRate));
-
-        p.setProperty("logoEnabled", String.valueOf(logoEnabled));
-        p.setProperty("logoAnim", String.valueOf(logoAnim));
-        p.setProperty("logoScale", String.valueOf(logoScale));
-        p.setProperty("logoX", String.valueOf(logoX));
-        p.setProperty("logoY", String.valueOf(logoY));
-
-        for (Map.Entry<String, Integer> e : dripDelays.entrySet()) {
-            p.setProperty("dripDelay." + e.getKey(), String.valueOf(e.getValue()));
+            return true;
         }
 
-        for (int i = 0; i < binds.length; i++) {
-            p.setProperty("bind" + i, String.valueOf(binds[i]));
-        }
-
-        try (OutputStream out = Files.newOutputStream(configPath())) {
-            p.store(out, "BapeHack");
-        } catch (IOException ignored) {
-        }
-    }
-
-    private static void loadConfig() {
-        Path path = configPath();
-
-        if (!Files.exists(path)) return;
-
-        Properties p = new Properties();
-
-        try (InputStream in = Files.newInputStream(path)) {
-            p.load(in);
-        } catch (IOException e) {
-            return;
-        }
-
-        hideEntityEnabled = Boolean.parseBoolean(p.getProperty(
-                "hideEntityEnabled",
-                p.getProperty("hideCartEnabled", "false")
-        ).trim());
-
-        hideMinecarts = Boolean.parseBoolean(p.getProperty("hideMinecarts", "false").trim());
-        noMinecartHit = Boolean.parseBoolean(p.getProperty("noMinecartHit", "false").trim());
-        hidePaintings = Boolean.parseBoolean(p.getProperty("hidePaintings", "false").trim());
-        hideBanners = Boolean.parseBoolean(p.getProperty("hideBanners", "false").trim());
-
-        antyItemFrameEnabled = Boolean.parseBoolean(
-                p.getProperty("antyItemFrameEnabled", "false").trim()
-        );
-        antyFrame = Boolean.parseBoolean(p.getProperty("antyFrame", "true").trim());
-        antyPot = Boolean.parseBoolean(p.getProperty("antyPot", "true").trim());
-
-        nameProtectEnabled = Boolean.parseBoolean(
-                p.getProperty("nameProtectEnabled", "false").trim()
-        );
-
-        nameHide = p.getProperty("nameHide", "");
-        nameReplace = p.getProperty("nameReplace", "");
-
-        swingThroughEnabled = Boolean.parseBoolean(
-                p.getProperty("swingThroughEnabled", "false").trim()
-        );
-
-        autoDripstoneEnabled = Boolean.parseBoolean(
-                p.getProperty("autoDripstoneEnabled", "false").trim()
-        );
-
-        antyKostkaEnabled = Boolean.parseBoolean(
-                p.getProperty("antyKostkaEnabled", "false").trim()
-        );
-
-        try {
-            dripDelayDefault = Math.max(
-                    1,
-                    Math.min(20, Integer.parseInt(
-                            p.getProperty("dripDelayDefault", "2").trim()
-                    ))
-            );
-        } catch (NumberFormatException ignored) {
-        }
-
-        for (String key : p.stringPropertyNames()) {
-            if (key.startsWith("dripDelay.")) {
-                try {
-                    dripDelays.put(
-                            key.substring("dripDelay.".length()),
-                            Math.max(1, Math.min(20, Integer.parseInt(p.getProperty(key).trim())))
-                    );
-                } catch (NumberFormatException ignored) {
+        if (bindingId >= 0) {
+            if (keyCode != GLFW.GLFW_KEY_ESCAPE) {
+                if (keyCode == GLFW.GLFW_KEY_DELETE || keyCode == GLFW.GLFW_KEY_BACKSPACE) {
+                    BapeHackClient.binds[bindingId] = bindingId == 8 ? GLFW.GLFW_KEY_RIGHT_CONTROL : -1;
+                } else {
+                    BapeHackClient.binds[bindingId] = keyCode;
                 }
+
+                flashId = bindingId;
+                flashUntil = Util.getMeasuringTimeMs() + 1200;
             }
+
+            bindingId = -1;
+            return true;
         }
 
-        pearlTrackerEnabled = Boolean.parseBoolean(
-                p.getProperty("pearlTrackerEnabled", "false").trim()
-        );
-
-        pearlMarkers = Boolean.parseBoolean(p.getProperty("pearlMarkers", "true").trim());
-
-        try {
-            pearlColor = (int) Long.parseLong(
-                    p.getProperty("pearlColor", "C8FF1A1A").trim(), 16
-            );
-
-            guiColor = (int) Long.parseLong(
-                    p.getProperty("guiColor", "FF00EAFF").trim(), 16
-            );
-
-            pearlThickness = Math.max(
-                    1f,
-                    Math.min(9f, Float.parseFloat(
-                            p.getProperty("pearlThickness", "3").trim()
-                    ))
-            );
-
-            pearlDuration = Math.max(
-                    1f,
-                    Math.min(120f, Float.parseFloat(
-                            p.getProperty("pearlDuration", "15").trim()
-                    ))
-            );
-        } catch (NumberFormatException ignored) {
+        if (keyCode == BapeHackClient.binds[8]) {
+            this.close();
+            return true;
         }
 
-        armorHoverEnabled = Boolean.parseBoolean(
-                p.getProperty("armorHoverEnabled", "false").trim()
-        );
+        return super.keyPressed(keyCode, scanCode, modifiers);
+    }
 
-        autoZmiankaEnabled = Boolean.parseBoolean(
-                p.getProperty("autoZmiankaEnabled", "false").trim()
-        );
-
-        try {
-            zmiankaMode = Math.max(0, Math.min(1,
-                    Integer.parseInt(p.getProperty("zmiankaMode", "0").trim())));
-
-            zmiankaPercent = Math.max(0, Math.min(60,
-                    Integer.parseInt(p.getProperty("zmiankaPercent", "0").trim())));
-
-            zmiankaRate = Math.max(1, Math.min(20,
-                    Integer.parseInt(p.getProperty("zmiankaRate", "20").trim())));
-        } catch (NumberFormatException ignored) {
+    @Override
+    public void close() {
+        if (!closing) {
+            closing = true;
+            animStart = Util.getMeasuringTimeMs();
+            editS = null;
         }
+    }
 
-        logoEnabled = Boolean.parseBoolean(p.getProperty("logoEnabled", "true").trim());
-        logoAnim = Boolean.parseBoolean(p.getProperty("logoAnim", "true").trim());
+    @Override
+    public void removed() {
+        BapeHackClient.saveConfig();
+    }
 
-        try {
-            logoScale = Math.max(0.5f, Math.min(2f, Float.parseFloat(p.getProperty("logoScale", "1").trim())));
-            logoX = Float.parseFloat(p.getProperty("logoX", "0").trim());
-            logoY = Float.parseFloat(p.getProperty("logoY", "0").trim());
-        } catch (NumberFormatException ignored) {
-        }
-
-        for (int i = 0; i < binds.length; i++) {
-            try {
-                binds[i] = Integer.parseInt(
-                        p.getProperty("bind" + i, String.valueOf(binds[i])).trim()
-                );
-            } catch (NumberFormatException e) {
-                binds[i] = i == 8 ? GLFW.GLFW_KEY_RIGHT_CONTROL : -1;
-            }
-        }
+    @Override
+    public boolean shouldPause() {
+        return false;
     }
 }
