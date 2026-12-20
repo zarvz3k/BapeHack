@@ -120,6 +120,10 @@ public class BapeHackClient implements ClientModInitializer {
     public static float pearlDuration = 15;
 
     public static int guiColor = 0xFF00EAFF;
+    public static boolean logoEnabled = true;
+    public static boolean logoAnim = true;
+    public static float logoScale = 1f;
+    public static float logoX = 0f, logoY = 0f;
 
     public static boolean autoZmiankaEnabled = false;
     public static int zmiankaMode = 0;
@@ -1000,6 +1004,12 @@ public class BapeHackClient implements ClientModInitializer {
         p.setProperty("zmiankaPercent", String.valueOf(zmiankaPercent));
         p.setProperty("zmiankaRate", String.valueOf(zmiankaRate));
 
+        p.setProperty("logoEnabled", String.valueOf(logoEnabled));
+        p.setProperty("logoAnim", String.valueOf(logoAnim));
+        p.setProperty("logoScale", String.valueOf(logoScale));
+        p.setProperty("logoX", String.valueOf(logoX));
+        p.setProperty("logoY", String.valueOf(logoY));
+
         for (Map.Entry<String, Integer> e : dripDelays.entrySet()) {
             p.setProperty("dripDelay." + e.getKey(), String.valueOf(e.getValue()));
         }
@@ -1131,6 +1141,16 @@ public class BapeHackClient implements ClientModInitializer {
         } catch (NumberFormatException ignored) {
         }
 
+                logoEnabled = Boolean.parseBoolean(p.getProperty("logoEnabled", "true").trim());
+        logoAnim = Boolean.parseBoolean(p.getProperty("logoAnim", "true").trim());
+
+        try {
+            logoScale = Math.max(0.5f, Math.min(2f, Float.parseFloat(p.getProperty("logoScale", "1").trim())));
+            logoX = Float.parseFloat(p.getProperty("logoX", "0").trim());
+            logoY = Float.parseFloat(p.getProperty("logoY", "0").trim());
+        } catch (NumberFormatException ignored) {
+        }
+        
         for (int i = 0; i < binds.length; i++) {
             try {
                 binds[i] = Integer.parseInt(
