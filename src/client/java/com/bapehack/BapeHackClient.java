@@ -27,6 +27,7 @@ import net.minecraft.client.render.VertexConsumer;
 import net.minecraft.client.render.VertexConsumerProvider;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.client.util.math.MatrixStack;
+import net.minecraft.client.world.ClientWorld;
 import net.minecraft.component.DataComponentTypes;
 import net.minecraft.component.type.LoreComponent;
 import net.minecraft.entity.Entity;
@@ -37,6 +38,7 @@ import net.minecraft.entity.projectile.thrown.EnderPearlEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.network.packet.c2s.play.PlayerMoveC2SPacket;
+import net.minecraft.registry.tag.FluidTags;
 import net.minecraft.registry.tag.ItemTags;
 import net.minecraft.screen.PlayerScreenHandler;
 import net.minecraft.screen.ScreenHandler;
@@ -50,8 +52,14 @@ import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.MathHelper;
+import net.minecraft.util.math.RotationAxis;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.RaycastContext;
 import org.joml.Matrix4f;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
+import org.joml.Vector4f;
 import org.lwjgl.glfw.GLFW;
 
 import java.io.IOException;
@@ -63,6 +71,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -90,8 +99,6 @@ public class BapeHackClient implements ClientModInitializer {
     public static boolean hideBanners = false;
 
     public static boolean antyItemFrameEnabled = false;
-    public static boolean antyFrame = false;
-    public static boolean antyPot = false;
 
     public static boolean nameProtectEnabled = false;
     public static String nameHide = "";
@@ -120,8 +127,10 @@ public class BapeHackClient implements ClientModInitializer {
     public static int pearlColor = 0xC8FF1A1A;
     public static float pearlThickness = 3;
     public static float pearlDuration = 15;
+    public static boolean pearlMarkers = true;
 
     public static int guiColor = 0xFF00EAFF;
+
     public static boolean logoEnabled = true;
     public static boolean logoAnim = true;
     public static float logoScale = 1f;
@@ -153,25 +162,28 @@ public class BapeHackClient implements ClientModInitializer {
     private static double zmParsedValue = Double.NaN;
 
     private static final class Trail {
-        final List<Vec3d> pts = new ArrayList<>();
-        final long start = Util.getMeasuringTimeMs();
-        Trail(Vec3d origin, Vec3d velocity) {
-            Vec3d pos = origin;
-            Vec3d vel = velocity;
-            pts.add(pos);
-            // Client-side vanilla-style projectile prediction; dense samples make a smooth ribbon.
-            for (int i = 0; i < 240; i++) {
-                Vec3d next = pos.add(vel);
-                pts.add(next);
-                pos = next;
-                vel = vel.multiply(0.99, 0.99, 0.99).add(0.0, -0.03, 0.0);
-                if (pos.y < -64.0) break;
-            }
-        }
+        final List<Vec3d> flown = new ArrayList<>();
+        List<Vec3d> future = new ArrayList<>();
+        Vec3d origin;
+        Vec3d landing;
+        Vec3d landNormal;
+        boolean hitBlock;
+        boolean dirty = true;
+        int idx;
+        long expire = Long.MAX_VALUE;
+        Vec3d[] smooth;
+        Vec3d[] tang;
     }
 
     private static final Map<Integer, Trail> activeTrails = new HashMap<>();
     private static final List<Trail> allTrails = new ArrayList<>();
+
+    private static final Matrix4f pearlProj = new Matrix4f();
+    private static final Quaternionf pearlCamInv = new Quaternionf();
+    private static final Vector3f pearlV3 = new Vector3f();
+    private static final Vector4f pearlV4 = new Vector4f();
+    private static Vec3d pearlCam = null;
+    private static float[] pearlBuf = new float[0];
 
     public static boolean armorHoverEnabled = false;
 
@@ -243,11 +255,14 @@ public class BapeHackClient implements ClientModInitializer {
             if (!overlay) autoZmiankaChat(msg);
         });
 
-        HudRenderCallback.EVENT.register((ctx, tickCounter) -> renderNotice(ctx));
+        HudRenderCallback.EVENT.register((ctx, tickCounter) -> {
+            renderNotice(ctx);
+            renderPearlMarkers(ctx);
+        });
         WorldRenderEvents.LAST.register(BapeHackClient::renderTrails);
 
         UseEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
-            if (!antyItemFrameEnabled || !antyFrame || !world.isClient()) return ActionResult.PASS;
+            if (!antyItemFrameEnabled || !world.isClient()) return ActionResult.PASS;
 
             if (entity instanceof ItemFrameEntity frame
                     && frame.getHeldItemStack().isEmpty()
@@ -259,7 +274,7 @@ public class BapeHackClient implements ClientModInitializer {
         });
 
         UseBlockCallback.EVENT.register((player, world, hand, hit) -> {
-            if (!antyItemFrameEnabled || !antyPot || !world.isClient() || player.isSneaking()) {
+            if (!antyItemFrameEnabled || !world.isClient() || player.isSneaking()) {
                 return ActionResult.PASS;
             }
 
@@ -718,6 +733,105 @@ public class BapeHackClient implements ClientModInitializer {
         }
     }
 
+    private static void pearlSim(Trail t, ClientWorld world, Entity e, Vec3d pos, Vec3d vel) {
+        List<Vec3d> out = new ArrayList<>();
+        Vec3d p = pos;
+        Vec3d v = vel;
+
+        t.hitBlock = false;
+        t.landNormal = null;
+
+        int minY = world.getBottomY() - 16;
+
+        for (int i = 0; i < 1200; i++) {
+            Vec3d next = p.add(v);
+
+            if (!world.isChunkLoaded(MathHelper.floor(next.x) >> 4, MathHelper.floor(next.z) >> 4)) break;
+
+            BlockHitResult hit = world.raycast(new RaycastContext(
+                    p, next, RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.NONE, e
+            ));
+
+            if (hit.getType() != HitResult.Type.MISS) {
+                out.add(hit.getPos());
+                t.hitBlock = true;
+                t.landNormal = Vec3d.of(hit.getSide().getVector());
+                break;
+            }
+
+            out.add(next);
+
+            boolean water = world.getFluidState(BlockPos.ofFloored(next)).isIn(FluidTags.WATER);
+            v = v.multiply(water ? 0.8 : 0.99).add(0.0, -0.03, 0.0);
+            p = next;
+
+            if (next.y < minY) break;
+        }
+
+        t.future = out;
+        t.landing = out.isEmpty() ? pos : out.get(out.size() - 1);
+    }
+
+    private static double pearlCr(double a, double b, double c, double d, double u) {
+        double u2 = u * u, u3 = u2 * u;
+        return 0.5 * (2 * b + (c - a) * u + (2 * a - 5 * b + 4 * c - d) * u2 + (3 * b - a - 3 * c + d) * u3);
+    }
+
+    private static void pearlSmooth(Trail t) {
+        t.dirty = false;
+
+        List<Vec3d> path = new ArrayList<>(t.flown.size() + t.future.size());
+        path.addAll(t.flown);
+
+        for (int i = t.idx; i < t.future.size(); i++) {
+            path.add(t.future.get(i));
+        }
+
+        int n = path.size();
+
+        if (n < 2) {
+            t.smooth = null;
+            return;
+        }
+
+        int sub = 3;
+        Vec3d[] out = new Vec3d[(n - 1) * sub + 1];
+        int k = 0;
+
+        for (int i = 0; i < n - 1; i++) {
+            Vec3d p0 = path.get(Math.max(0, i - 1));
+            Vec3d p1 = path.get(i);
+            Vec3d p2 = path.get(i + 1);
+            Vec3d p3 = path.get(Math.min(n - 1, i + 2));
+
+            for (int s = 0; s < sub; s++) {
+                double u = s / (double) sub;
+
+                out[k++] = new Vec3d(
+                        pearlCr(p0.x, p1.x, p2.x, p3.x, u),
+                        pearlCr(p0.y, p1.y, p2.y, p3.y, u),
+                        pearlCr(p0.z, p1.z, p2.z, p3.z, u)
+                );
+            }
+        }
+
+        out[k] = path.get(n - 1);
+
+        Vec3d[] tg = new Vec3d[out.length];
+        Vec3d last = new Vec3d(0.0, -1.0, 0.0);
+
+        for (int i = 0; i < out.length; i++) {
+            Vec3d d = out[Math.min(out.length - 1, i + 1)].subtract(out[Math.max(0, i - 1)]);
+
+            if (d.lengthSquared() > 1.0E-12) last = d.normalize();
+
+            tg[i] = last;
+        }
+
+        t.smooth = out;
+        t.tang = tg;
+    }
+
     private static void pearlTick(MinecraftClient client) {
         if (!pearlTrackerEnabled || client.world == null) {
             activeTrails.clear();
@@ -725,66 +839,162 @@ public class BapeHackClient implements ClientModInitializer {
             return;
         }
 
+        ClientWorld world = client.world;
         long now = Util.getMeasuringTimeMs();
-        allTrails.removeIf(t -> now - t.start > pearlDuration * 1000L);
+
+        allTrails.removeIf(tr -> now > tr.expire);
 
         Set<Integer> seen = new HashSet<>();
-        for (Entity e : client.world.getEntities()) {
-            if (!(e instanceof EnderPearlEntity pearl)) continue;
-            seen.add(e.getId());
-            if (!activeTrails.containsKey(e.getId())) {
-                Trail trail = new Trail(pearl.getPos(), pearl.getVelocity());
-                activeTrails.put(e.getId(), trail);
-                allTrails.add(trail);
+
+        for (Entity e : world.getEntities()) {
+            if (!(e instanceof EnderPearlEntity)) continue;
+
+            int id = e.getId();
+            Vec3d pos = e.getPos();
+            Trail t = activeTrails.get(id);
+
+            seen.add(id);
+
+            if (t == null) {
+                t = new Trail();
+                t.origin = pos;
+                t.flown.add(pos);
+                pearlSim(t, world, e, pos, e.getVelocity());
+                activeTrails.put(id, t);
+                allTrails.add(t);
+                continue;
+            }
+
+            t.idx++;
+
+            Vec3d expected = t.idx - 1 < t.future.size() ? t.future.get(t.idx - 1) : null;
+
+            t.flown.add(pos);
+            t.dirty = true;
+
+            if (expected == null || expected.squaredDistanceTo(pos) > 2.25) {
+                pearlSim(t, world, e, pos, e.getVelocity());
+                t.idx = 0;
             }
         }
-        // Keep completed trajectories after the pearl entity disappears; duration controls expiry.
-        activeTrails.keySet().retainAll(seen);
+
+        Iterator<Map.Entry<Integer, Trail>> it = activeTrails.entrySet().iterator();
+
+        while (it.hasNext()) {
+            Map.Entry<Integer, Trail> en = it.next();
+
+            if (seen.contains(en.getKey())) continue;
+
+            Trail t = en.getValue();
+            t.expire = now + Math.max(0, t.future.size() - t.idx) * 50L + (long) (pearlDuration * 1000L);
+            it.remove();
+        }
+    }
+
+    private static float pearlFade(Trail t, long now) {
+        if (t.expire == Long.MAX_VALUE) return 1f;
+        return Math.max(0f, Math.min(1f, (t.expire - now) / 1500f));
     }
 
     private static void renderTrails(WorldRenderContext ctx) {
-        if (!pearlTrackerEnabled || allTrails.isEmpty()) return;
+        if (!pearlTrackerEnabled) return;
+
+        Vec3d cam = ctx.camera().getPos();
+        pearlProj.set(ctx.projectionMatrix());
+        ctx.camera().getRotation().conjugate(pearlCamInv);
+        pearlCam = cam;
+
+        if (allTrails.isEmpty()) return;
 
         MatrixStack ms = ctx.matrixStack();
         VertexConsumerProvider vcp = ctx.consumers();
 
         if (ms == null || vcp == null) return;
 
-        Vec3d cam = ctx.camera().getPos();
-
         RenderLayer layer = RenderLayer.getDebugQuads();
         VertexConsumer vc = vcp.getBuffer(layer);
         Matrix4f m = ms.peek().getPositionMatrix();
+        long now = Util.getMeasuringTimeMs();
 
         int r = (pearlColor >> 16) & 255;
         int g = (pearlColor >> 8) & 255;
         int b = pearlColor & 255;
-        int a = Math.max(4, (pearlColor >>> 24) & 255);
-
-        double hw = 0.012 * pearlThickness;
+        int baseA = Math.max(4, (pearlColor >>> 24) & 255);
 
         for (Trail t : allTrails) {
-            for (int i = 1; i < t.pts.size(); i++) {
-                Vec3d p0 = t.pts.get(i - 1).subtract(cam);
-                Vec3d p1 = t.pts.get(i).subtract(cam);
+            if (t.dirty) pearlSmooth(t);
 
-                Vec3d d = p1.subtract(p0);
-                Vec3d mid = p0.add(p1).multiply(0.5);
-                Vec3d side = d.crossProduct(mid);
+            int a = (int) (baseA * pearlFade(t, now));
 
-                if (side.lengthSquared() < 1.0E-10) continue;
+            if (a < 2) continue;
 
-                side = side.normalize().multiply(hw);
-
-                quadVertex(vc, m, p0.add(side), r, g, b, a);
-                quadVertex(vc, m, p0.subtract(side), r, g, b, a);
-                quadVertex(vc, m, p1.subtract(side), r, g, b, a);
-                quadVertex(vc, m, p1.add(side), r, g, b, a);
-            }
+            if (t.smooth != null) pearlRibbon(vc, m, t, cam, r, g, b, a);
+            if (t.hitBlock && t.landing != null) pearlRing(vc, m, t, cam, r, g, b, a);
         }
 
         if (vcp instanceof VertexConsumerProvider.Immediate imm) {
             imm.draw(layer);
+        }
+    }
+
+    private static void pearlVert(VertexConsumer vc, Matrix4f m, float[] f, int o, int r, int g, int b, int a) {
+        vc.vertex(m, f[o], f[o + 1], f[o + 2]).color(r, g, b, a);
+    }
+
+    private static void pearlRibbon(VertexConsumer vc, Matrix4f m, Trail t, Vec3d cam, int r, int g, int b, int a) {
+        Vec3d[] s = t.smooth;
+        Vec3d[] tg = t.tang;
+        int n = s.length;
+
+        if (pearlBuf.length < n * 9) pearlBuf = new float[n * 9];
+
+        float[] f = pearlBuf;
+        double base = 0.012 * pearlThickness;
+        double px = 0.0, py = 1.0, pz = 0.0;
+
+        for (int i = 0; i < n; i++) {
+            double rx = s[i].x - cam.x, ry = s[i].y - cam.y, rz = s[i].z - cam.z;
+            double dist = Math.sqrt(rx * rx + ry * ry + rz * rz);
+
+            double sx = tg[i].y * rz - tg[i].z * ry;
+            double sy = tg[i].z * rx - tg[i].x * rz;
+            double sz = tg[i].x * ry - tg[i].y * rx;
+            double sl = Math.sqrt(sx * sx + sy * sy + sz * sz);
+
+            if (sl > 1.0E-6) {
+                px = sx / sl;
+                py = sy / sl;
+                pz = sz / sl;
+            }
+
+            double w = base * (1.0 + dist * 0.05);
+            double ox = px * w, oy = py * w, oz = pz * w;
+            int o = i * 9;
+
+            f[o] = (float) (rx - ox);
+            f[o + 1] = (float) (ry - oy);
+            f[o + 2] = (float) (rz - oz);
+            f[o + 3] = (float) rx;
+            f[o + 4] = (float) ry;
+            f[o + 5] = (float) rz;
+            f[o + 6] = (float) (rx + ox);
+            f[o + 7] = (float) (ry + oy);
+            f[o + 8] = (float) (rz + oz);
+        }
+
+        for (int i = 0; i < n - 1; i++) {
+            int o = i * 9;
+            int p = o + 9;
+
+            pearlVert(vc, m, f, o, r, g, b, 0);
+            pearlVert(vc, m, f, o + 3, r, g, b, a);
+            pearlVert(vc, m, f, p + 3, r, g, b, a);
+            pearlVert(vc, m, f, p, r, g, b, 0);
+
+            pearlVert(vc, m, f, o + 3, r, g, b, a);
+            pearlVert(vc, m, f, o + 6, r, g, b, 0);
+            pearlVert(vc, m, f, p + 6, r, g, b, 0);
+            pearlVert(vc, m, f, p + 3, r, g, b, a);
         }
     }
 
@@ -793,6 +1003,121 @@ public class BapeHackClient implements ClientModInitializer {
             int r, int g, int b, int a
     ) {
         vc.vertex(m, (float) v.x, (float) v.y, (float) v.z).color(r, g, b, a);
+    }
+
+    private static void pearlRing(VertexConsumer vc, Matrix4f m, Trail t, Vec3d cam, int r, int g, int b, int a) {
+        Vec3d nrm = t.landNormal != null ? t.landNormal : new Vec3d(0.0, 1.0, 0.0);
+        Vec3d ref = Math.abs(nrm.y) > 0.9 ? new Vec3d(1.0, 0.0, 0.0) : new Vec3d(0.0, 1.0, 0.0);
+        Vec3d u = nrm.crossProduct(ref).normalize();
+        Vec3d v = nrm.crossProduct(u);
+        Vec3d c = t.landing.add(nrm.multiply(0.03)).subtract(cam);
+
+        double wd = 0.09 * (1.0 + c.length() * 0.04);
+        double ro = 0.5 + wd * 0.5;
+        double ri = Math.max(0.0, ro - wd);
+        int seg = 32;
+
+        for (int i = 0; i < seg; i++) {
+            double a0 = Math.PI * 2.0 * i / seg;
+            double a1 = Math.PI * 2.0 * (i + 1) / seg;
+            double c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+
+            quadVertex(vc, m, c.add(u.multiply(c0 * ro)).add(v.multiply(s0 * ro)), r, g, b, a);
+            quadVertex(vc, m, c.add(u.multiply(c1 * ro)).add(v.multiply(s1 * ro)), r, g, b, a);
+            quadVertex(vc, m, c.add(u.multiply(c1 * ri)).add(v.multiply(s1 * ri)), r, g, b, a);
+            quadVertex(vc, m, c.add(u.multiply(c0 * ri)).add(v.multiply(s0 * ri)), r, g, b, a);
+        }
+    }
+
+    private static void pearlDiamond(DrawContext ctx, int cx, int cy, int rad, int color) {
+        for (int dy = -rad; dy <= rad; dy++) {
+            int hw = rad - Math.abs(dy);
+            ctx.fill(cx - hw, cy + dy, cx + hw + 1, cy + dy + 1, color);
+        }
+    }
+
+    private static void pearlMarker(DrawContext ctx, MinecraftClient mc, Vec3d p, boolean big, float fade, int sw, int sh) {
+        double dx = p.x - pearlCam.x, dy = p.y - pearlCam.y, dz = p.z - pearlCam.z;
+        double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+
+        if (!big && dist < 6.0) return;
+
+        pearlV3.set((float) dx, (float) dy, (float) dz);
+        pearlCamInv.transform(pearlV3);
+        pearlV4.set(pearlV3.x, pearlV3.y, pearlV3.z, 1f);
+        pearlProj.transform(pearlV4);
+
+        boolean front = pearlV4.w > 0f;
+        float aw = Math.max(Math.abs(pearlV4.w), 1.0E-6f);
+        float x = (pearlV4.x / aw * 0.5f + 0.5f) * sw;
+        float y = (0.5f - pearlV4.y / aw * 0.5f) * sh;
+
+        int margin = 14;
+        int a = Math.max(0, Math.min(255, (int) (255 * fade)));
+        int col = (a << 24) | (pearlColor & 0xFFFFFF);
+        int shade = (a * 3 / 5) << 24;
+        int white = (a << 24) | 0xFFFFFF;
+        String label = (int) dist + "m";
+
+        if (front && x >= margin && x <= sw - margin && y >= margin && y <= sh - margin) {
+            int xi = Math.round(x), yi = Math.round(y);
+            int rad = big ? 4 : 2;
+
+            pearlDiamond(ctx, xi, yi, rad + 1, shade);
+            pearlDiamond(ctx, xi, yi, rad, col);
+            ctx.drawCenteredTextWithShadow(mc.textRenderer, label, xi, yi - rad - 11, white);
+            return;
+        }
+
+        float ddx = x - sw / 2f, ddy = y - sh / 2f;
+
+        if (Math.abs(ddx) < 1.0E-3f && Math.abs(ddy) < 1.0E-3f) ddy = 1f;
+
+        float tx = (sw / 2f - margin) / Math.max(Math.abs(ddx), 1.0E-3f);
+        float ty = (sh / 2f - margin) / Math.max(Math.abs(ddy), 1.0E-3f);
+        float k = Math.min(tx, ty);
+        float ax = sw / 2f + ddx * k, ay = sh / 2f + ddy * k;
+        float len = (float) Math.sqrt(ddx * ddx + ddy * ddy);
+        float ux = ddx / len, uy = ddy / len;
+
+        MatrixStack ms = ctx.getMatrices();
+        ms.push();
+        ms.translate(ax, ay, 0f);
+        ms.multiply(RotationAxis.POSITIVE_Z.rotation((float) Math.atan2(ux, -uy)));
+
+        for (int r = -1; r < 10; r++) {
+            int hw = r / 2 + 1;
+            ctx.fill(-hw, -5 + r, hw + 1, -4 + r, shade);
+        }
+
+        for (int r = 0; r < 9; r++) {
+            int hw = r / 2;
+            ctx.fill(-hw, -4 + r, hw + 1, -3 + r, col);
+        }
+
+        ms.pop();
+
+        ctx.drawCenteredTextWithShadow(mc.textRenderer, label, Math.round(ax - ux * 22f), Math.round(ay - uy * 14f) - 4, white);
+    }
+
+    private static void renderPearlMarkers(DrawContext ctx) {
+        if (!pearlTrackerEnabled || !pearlMarkers || allTrails.isEmpty() || pearlCam == null) return;
+
+        MinecraftClient mc = MinecraftClient.getInstance();
+
+        if (mc.player == null || mc.options.hudHidden) return;
+
+        int sw = ctx.getScaledWindowWidth(), sh = ctx.getScaledWindowHeight();
+        long now = Util.getMeasuringTimeMs();
+
+        for (Trail t : allTrails) {
+            float fade = pearlFade(t, now);
+
+            if (fade <= 0.02f) continue;
+
+            if (t.landing != null) pearlMarker(ctx, mc, t.landing, true, fade, sw, sh);
+            if (t.origin != null) pearlMarker(ctx, mc, t.origin, false, fade, sw, sh);
+        }
     }
 
     public static boolean armorHoverClick(Slot slot) {
@@ -989,8 +1314,6 @@ public class BapeHackClient implements ClientModInitializer {
         p.setProperty("hidePaintings", String.valueOf(hidePaintings));
         p.setProperty("hideBanners", String.valueOf(hideBanners));
         p.setProperty("antyItemFrameEnabled", String.valueOf(antyItemFrameEnabled));
-        p.setProperty("antyFrame", String.valueOf(antyFrame));
-        p.setProperty("antyPot", String.valueOf(antyPot));
 
         p.setProperty("nameProtectEnabled", String.valueOf(nameProtectEnabled));
         p.setProperty("nameHide", nameHide);
@@ -1006,6 +1329,7 @@ public class BapeHackClient implements ClientModInitializer {
         p.setProperty("guiColor", String.format("%08X", guiColor));
         p.setProperty("pearlThickness", String.valueOf(pearlThickness));
         p.setProperty("pearlDuration", String.valueOf(pearlDuration));
+        p.setProperty("pearlMarkers", String.valueOf(pearlMarkers));
 
         p.setProperty("armorHoverEnabled", String.valueOf(armorHoverEnabled));
         p.setProperty("dripDelayDefault", String.valueOf(dripDelayDefault));
@@ -1061,8 +1385,6 @@ public class BapeHackClient implements ClientModInitializer {
         antyItemFrameEnabled = Boolean.parseBoolean(
                 p.getProperty("antyItemFrameEnabled", "false").trim()
         );
-        antyFrame = Boolean.parseBoolean(p.getProperty("antyFrame", "true").trim());
-        antyPot = Boolean.parseBoolean(p.getProperty("antyPot", "true").trim());
 
         nameProtectEnabled = Boolean.parseBoolean(
                 p.getProperty("nameProtectEnabled", "false").trim()
@@ -1109,6 +1431,8 @@ public class BapeHackClient implements ClientModInitializer {
                 p.getProperty("pearlTrackerEnabled", "false").trim()
         );
 
+        pearlMarkers = Boolean.parseBoolean(p.getProperty("pearlMarkers", "true").trim());
+
         try {
             pearlColor = (int) Long.parseLong(
                     p.getProperty("pearlColor", "C8FF1A1A").trim(), 16
@@ -1154,7 +1478,7 @@ public class BapeHackClient implements ClientModInitializer {
         } catch (NumberFormatException ignored) {
         }
 
-                logoEnabled = Boolean.parseBoolean(p.getProperty("logoEnabled", "true").trim());
+        logoEnabled = Boolean.parseBoolean(p.getProperty("logoEnabled", "true").trim());
         logoAnim = Boolean.parseBoolean(p.getProperty("logoAnim", "true").trim());
 
         try {
@@ -1163,7 +1487,7 @@ public class BapeHackClient implements ClientModInitializer {
             logoY = Float.parseFloat(p.getProperty("logoY", "0").trim());
         } catch (NumberFormatException ignored) {
         }
-        
+
         for (int i = 0; i < binds.length; i++) {
             try {
                 binds[i] = Integer.parseInt(
