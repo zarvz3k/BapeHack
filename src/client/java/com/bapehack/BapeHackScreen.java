@@ -191,6 +191,10 @@ public class BapeHackScreen extends Screen {
                 v -> BapeHackClient.zmiankaRate = Math.max(1, Math.min(20, Math.round(v))));
         rate.dec = 0;
         az.add(rate);
+
+        List<Setting> as = settings.get(1);
+        as.add(Setting.check("ItemFrame", () -> BapeHackClient.antyFrame, v -> BapeHackClient.antyFrame = v));
+        as.add(Setting.check("Decorated Pot", () -> BapeHackClient.antyPot, v -> BapeHackClient.antyPot = v));
     }
 
     private static void mPush(DrawContext c) { c.getMatrices().push(); }
