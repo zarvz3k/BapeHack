@@ -83,11 +83,14 @@ public class BapeHackScreen extends Screen {
         }
     }
 
+    private int curHitMod = -1;
+
     private final class Hit {
         final float x, y, w, h;
-        final int kind, a, b, mod;
+        final int kind, a, b;
+        final int mod = curHitMod;
         Hit(float x, float y, float w, float h, int kind, int a, int b) {
-            this.x = x; this.y = y; this.w = w; this.h = h; this.kind = kind; this.a = a; this.b = b; this.mod = currentSettingsMod;
+            this.x = x; this.y = y; this.w = w; this.h = h; this.kind = kind; this.a = a; this.b = b;
         }
     }
 
@@ -105,14 +108,11 @@ public class BapeHackScreen extends Screen {
     private float fit = 1f;
     private float S = 2f;
 
-    private int openMod = -1;
-    private int currentSettingsMod = -1;
-    private final int[] openByCategory = {-1, -1, -1};
-    private final boolean[] wantByCategory = new boolean[3];
-    private final float[] animByCategory = new float[3];
-    private boolean wantOpen = false;
-    private float openAnim = 0f;
+    private final int[] openMods = {-1, -1, -1};
+    private final boolean[] wantOpens = new boolean[3];
+    private final float[] openAnims = new float[3];
     private int openColor = -1;
+    private int colorMod = -1;
     private float colorAnim = 0f;
 
     private int bindingId = -1;
@@ -143,6 +143,7 @@ public class BapeHackScreen extends Screen {
     private float baseX0, baseY0;
     private float logoCurX, logoCurY, logoPrevVx, logoAng, logoVel, logoGrabX, logoGrabY;
     private boolean logoInit, dragLogo;
+
     public BapeHackScreen() {
         super(Text.literal("BapeHack"));
 
@@ -157,10 +158,6 @@ public class BapeHackScreen extends Screen {
         he.add(Setting.check("Ukryj Banery", () -> BapeHackClient.hideBanners, v -> BapeHackClient.hideBanners = v));
         he.add(Setting.check("Ukryj Obrazy", () -> BapeHackClient.hidePaintings, v -> BapeHackClient.hidePaintings = v));
 
-        List<Setting> as = settings.get(1);
-        as.add(Setting.check("ItemFrame", () -> BapeHackClient.antyFrame, v -> BapeHackClient.antyFrame = v));
-        as.add(Setting.check("Decorated Pot", () -> BapeHackClient.antyPot, v -> BapeHackClient.antyPot = v));
-
         List<Setting> np = settings.get(2);
         np.add(Setting.text("Ukryj nick", 32, () -> BapeHackClient.nameHide, v -> BapeHackClient.nameHide = v));
         np.add(Setting.text("Zamień nick", 48, () -> BapeHackClient.nameReplace, v -> BapeHackClient.nameReplace = v));
@@ -172,6 +169,7 @@ public class BapeHackScreen extends Screen {
         pt.add(Setting.slider("Grubość", 1, 9, 0.1f, () -> BapeHackClient.pearlThickness, v -> BapeHackClient.pearlThickness = v));
         pt.add(Setting.slider("Czas", 1, 120, 1, () -> BapeHackClient.pearlDuration, v -> BapeHackClient.pearlDuration = v));
         pt.add(Setting.color("Kolor", true, () -> BapeHackClient.pearlColor, v -> BapeHackClient.pearlColor = v));
+        pt.add(Setting.check("Znaczniki", () -> BapeHackClient.pearlMarkers, v -> BapeHackClient.pearlMarkers = v));
 
         List<Setting> cg = settings.get(8);
         cg.add(Setting.color("Kolor", false, () -> BapeHackClient.guiColor, v -> BapeHackClient.guiColor = v));
@@ -273,20 +271,20 @@ public class BapeHackScreen extends Screen {
         for (int i = 0; i < l.size(); i++) {
             Setting st = l.get(i);
             sh += (rowH(st.type) + (st.type == 4 ? 22 * sm(st.expand) : 0f)) * sm(st.shown);
-            if (i == openColor) sh += (PICK_H + 4) * sm(colorAnim);
+            if (i == openColor && mod == colorMod) sh += (PICK_H + 4) * sm(colorAnim);
         }
 
         return sh;
     }
 
-    private int hitCategory(int id) {
-        for (int ci = 0; ci < CATMODS.length; ci++) if (contains(CATMODS[ci], id)) return ci;
-        return -1;
-    }
-
     private static boolean contains(int[] a, int v) {
         for (int x : a) if (x == v) return true;
         return false;
+    }
+
+    private static int catOf(int mod) {
+        for (int i = 0; i < CATMODS.length; i++) if (contains(CATMODS[i], mod)) return i;
+        return 0;
     }
 
     private static final Map<Integer, int[][]> CORNERS = new HashMap<>();
@@ -487,14 +485,16 @@ public class BapeHackScreen extends Screen {
         ga = closing ? 1f - sm((now - animStart) / 150f) : sm((now - animStart) / 250f);
 
         for (int ci = 0; ci < 3; ci++) {
-            animByCategory[ci] = approach(animByCategory[ci], wantByCategory[ci] ? 1f : 0f, dt * 6f);
-            if (!wantByCategory[ci] && animByCategory[ci] <= 0f) openByCategory[ci] = -1;
-        }
-        openAnim = approach(openAnim, wantOpen ? 1f : 0f, dt * 6f);
+            openAnims[ci] = approach(openAnims[ci], wantOpens[ci] ? 1f : 0f, dt * 6f);
 
-        if (!wantOpen && openAnim <= 0f) {
-            openMod = -1;
-            openColor = -1;
+            if (!wantOpens[ci] && openAnims[ci] <= 0f && openMods[ci] >= 0) {
+                if (colorMod == openMods[ci]) {
+                    openColor = -1;
+                    colorMod = -1;
+                }
+
+                openMods[ci] = -1;
+            }
         }
 
         colorAnim = approach(colorAnim, openColor >= 0 ? 1f : 0f, dt * 7f);
@@ -567,15 +567,15 @@ public class BapeHackScreen extends Screen {
             float py = y0 + curY[ci];
 
             int[] mods = CATMODS[ci];
-            int categoryOpen = openByCategory[ci];
-            boolean hasOpen = categoryOpen >= 0 && contains(mods, categoryOpen);
-            float a = hasOpen ? sm(animByCategory[ci]) : 0f;
+            int om = openMods[ci];
+            boolean hasOpen = om >= 0;
+            float a = hasOpen ? sm(openAnims[ci]) : 0f;
 
             float baseH = HEAD + mods.length * STEP + 4;
             float h = baseH;
 
             if (hasOpen) {
-                float openH = HEAD + STEP + 2 + settingsHeight(categoryOpen) + 6;
+                float openH = HEAD + STEP + 2 + settingsHeight(om) + 6;
                 h = baseH + (openH - baseH) * a;
             }
 
@@ -585,7 +585,7 @@ public class BapeHackScreen extends Screen {
 
             for (int k = 0; k < mods.length; k++) {
                 int id = mods[k];
-                boolean sel = hasOpen && id == categoryOpen;
+                boolean sel = hasOpen && id == om;
                 float f = hasOpen ? (sel ? 1f : 1f - a) : 1f;
                 float cy = py + HEAD + k * STEP;
 
@@ -594,7 +594,7 @@ public class BapeHackScreen extends Screen {
             }
 
             if (hasOpen && a > 0.02f) {
-                currentSettingsMod = categoryOpen;\n                drawSettings(c, colX + 6, py + HEAD + STEP + 2, CW - 12, categoryOpen, a, mx, my);\n                currentSettingsMod = -1;
+                drawSettings(c, colX + 6, py + HEAD + STEP + 2, CW - 12, om, a, mx, my);
             }
         }
 
@@ -751,6 +751,7 @@ public class BapeHackScreen extends Screen {
 
     private void drawSettings(DrawContext c, float x, float y, float w, int mod, float a0, float mx, float my) {
         List<Setting> list = settings.get(mod);
+        curHitMod = mod;
         boolean liveAll = a0 > 0.6f;
         float aBase = a0 * a0;
         int ac = acc();
@@ -825,7 +826,7 @@ public class BapeHackScreen extends Screen {
 
                     if (live) hits.add(new Hit(x, cy, w, 18, 5, i, 0));
 
-                    if (i == openColor && colorAnim > 0.02f) {
+                    if (i == openColor && mod == colorMod && colorAnim > 0.02f) {
                         drawPicker(c, x, cy + 22, s, a * colorAnim, live && colorAnim > 0.9f);
                     }
                 }
@@ -904,7 +905,7 @@ public class BapeHackScreen extends Screen {
             }
 
             cy += (rowH(s.type) + (s.type == 4 ? 22 * sm(s.expand) : 0f)) * vk;
-            if (i == openColor) cy += (PICK_H + 4) * sm(colorAnim);
+            if (i == openColor && mod == colorMod) cy += (PICK_H + 4) * sm(colorAnim);
         }
     }
 
@@ -917,13 +918,13 @@ public class BapeHackScreen extends Screen {
         return s.dec == 0 ? String.valueOf(Math.round(v)) : String.format(Locale.ROOT, "%.1f", v);
     }
 
-    private void closeChoices(boolean instant) {
-        for (List<Setting> l : settings) {
-            for (Setting st : l) {
-                if (st.type == 4) {
-                    st.open = false;
-                    if (instant) st.expand = 0f;
-                }
+    private void closeChoices(int mod, boolean instant) {
+        if (mod < 0) return;
+
+        for (Setting st : settings.get(mod)) {
+            if (st.type == 4) {
+                st.open = false;
+                if (instant) st.expand = 0f;
             }
         }
     }
@@ -1102,7 +1103,7 @@ public class BapeHackScreen extends Screen {
                 return true;
             }
 
-            if (button == 1 && wantOpen) collapse();
+            if (button == 1) collapseAll();
             return true;
         }
 
@@ -1123,24 +1124,24 @@ public class BapeHackScreen extends Screen {
                 if (id == 8) this.close();
                 else BapeHackClient.toggle(id);
             } else if (button == 1) {
+                int ci = catOf(id);
+
                 if (settings.get(id).isEmpty()) {
                     shake[id] = Util.getMeasuringTimeMs();
+                } else if (openMods[ci] == id && wantOpens[ci]) {
+                    collapse(ci);
                 } else {
-                    int ci = hitCategory(id);
-                    if (ci >= 0) {
-                        if (openByCategory[ci] == id && wantByCategory[ci]) {
-                            wantByCategory[ci] = false;
-                        } else {
-                            openByCategory[ci] = id;
-                            wantByCategory[ci] = true;
-                        }
-                        openMod = id;
-                        wantOpen = true;
-                        openAnim = 1f;
+                    if (colorMod >= 0 && catOf(colorMod) == ci) {
                         openColor = -1;
+                        colorMod = -1;
                         pickSet = null;
-                        closeChoices(true);
                     }
+
+                    closeChoices(openMods[ci], true);
+                    openMods[ci] = id;
+                    wantOpens[ci] = true;
+                    openAnims[ci] = 0f;
+                    closeChoices(id, true);
                 }
             } else if (button == 2) {
                 bindingId = id;
@@ -1149,10 +1150,9 @@ public class BapeHackScreen extends Screen {
             return true;
         }
 
-        if (button != 0 || (hit.mod < 0 && openMod < 0)) return true;
+        if (button != 0) return true;
 
-        openMod = hit.mod >= 0 ? hit.mod : openMod;
-        List<Setting> list = settings.get(openMod);
+        List<Setting> list = settings.get(hit.mod);
 
         switch (hit.kind) {
             case 2 -> {
@@ -1169,10 +1169,12 @@ public class BapeHackScreen extends Screen {
                 startEdit(1, s, 0, editStr(s));
             }
             case 5 -> {
-                if (openColor == hit.a) {
+                if (openColor == hit.a && colorMod == hit.mod) {
                     openColor = -1;
+                    colorMod = -1;
                 } else {
                     openColor = hit.a;
+                    colorMod = hit.mod;
                     openPicker(list.get(hit.a));
                 }
             }
@@ -1200,12 +1202,22 @@ public class BapeHackScreen extends Screen {
         return true;
     }
 
-    private void collapse() {
-        Arrays.fill(wantByCategory, false);
-        wantOpen = false;
-        openColor = -1;
+    private void collapse(int ci) {
+        wantOpens[ci] = false;
         editS = null;
-        closeChoices(false);
+
+        if (colorMod >= 0 && catOf(colorMod) == ci) {
+            openColor = -1;
+            colorMod = -1;
+        }
+
+        closeChoices(openMods[ci], false);
+    }
+
+    private void collapseAll() {
+        for (int ci = 0; ci < 3; ci++) {
+            if (wantOpens[ci]) collapse(ci);
+        }
     }
 
     @Override
@@ -1215,7 +1227,7 @@ public class BapeHackScreen extends Screen {
             BapeHackClient.logoY = (float) my - logoGrabY - LOGO_MARGIN;
             return true;
         }
-        
+
         if (button == 0 && dragCat >= 0) {
             OFF_X[dragCat] = (float) (mx / fit) - dragGrabX - (baseX0 + dragCat * (CW + GAP));
             OFF_Y[dragCat] = (float) (my / fit) - dragGrabY - baseY0;
