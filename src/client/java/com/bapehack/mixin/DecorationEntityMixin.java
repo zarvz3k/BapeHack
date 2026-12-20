@@ -1,6 +1,7 @@
 package com.bapehack.mixin;
 
 import com.bapehack.BapeHackClient;
+import com.minecraft.entity.Entity
 import net.minecraft.entity.decoration.painting.PaintingEntity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
