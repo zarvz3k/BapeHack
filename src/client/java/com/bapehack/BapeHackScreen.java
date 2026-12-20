@@ -3,6 +3,7 @@ package com.bapehack;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.text.Style;
 import net.minecraft.text.Text;
@@ -23,20 +24,12 @@ import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
-/**
- * ClickGUI w stylu CatLean.
- *
- * Caly interfejs jest rysowany w prawdziwych pikselach framebuffera (macierz skalowana o 1/guiScale),
- * dzieki czemu zaokraglenia, obwodki i cienie sa antyaliasowane niezaleznie od GUI Scale.
- * Logika (klikniecia, bindy, edycja, picker) jest taka sama jak w poprzedniej wersji.
- */
 public class BapeHackScreen extends Screen {
 
     private static final String[] CAT = {"PvP", "Visual", "Utility"};
     private static final int[][] CATMODS = {{3, 4, 5}, {0, 6, 8}, {2, 7, 1, 9}};
-    private static final int N = 10; // liczba modulow (BapeHackClient.MODULE_NAMES.length)
+    private static final int N = 10;
 
-    // wymiary w "jednostkach layoutu" (1 jednostka = 1 piksel GUI przy fit = 1)
     private static final float CW = 150f, GAP = 10f, HEAD = 30f, CARD_H = 22f, STEP = 26f;
     private static final float PICK_H = 72f;
     private static final float TOTAL_W = 3 * CW + 2 * GAP;
@@ -45,20 +38,24 @@ public class BapeHackScreen extends Screen {
     private static final int PANEL_BG = 0xB80B0E13;
 
     private static final Identifier FONT_ID = Identifier.of("bapehack", "ui");
+    private static final Identifier LOGO = Identifier.of("bapehack", "textures/gui/logo.png");
+    private static final float LOGO_SIZE = 100f, LOGO_MARGIN = 5f;
+    private static final float LOGO_FX = 0.203f, LOGO_FY = 0.243f;
     private static Boolean customFont = null;
 
-    // ===================== ustawienia =====================
+    private static final float[] OFF_X = new float[3];
+    private static final float[] OFF_Y = new float[3];
+
     private static final class Setting {
-        int type; // 0 check, 1 slider, 2 color, 3 text
+        int type;
         String label;
         BooleanSupplier gb; Consumer<Boolean> sb;
         Supplier<Float> gf; Consumer<Float> sf; float min, max, step;
         IntSupplier gc; IntConsumer sc; boolean alpha;
         Supplier<String> gs; Consumer<String> ss; int maxLen;
-        float anim, hov; // animacje przelacznika / hovera
-        float pos; // pozycja podswietlenia w wyborze (0 = lewa, 1 = prawa)
-        int dec = 1; String suf = ""; // format wartosci suwaka
-        String[] opts; IntSupplier gi; IntConsumer si; boolean open; float expand; // wybor (type 4)
+        float anim, hov, pos;
+        int dec = 1; String suf = "";
+        String[] opts; IntSupplier gi; IntConsumer si; boolean open; float expand;
 
         static Setting check(String l, BooleanSupplier g, Consumer<Boolean> s) {
             Setting x = new Setting(); x.type = 0; x.label = l; x.gb = g; x.sb = s; x.anim = g.getAsBoolean() ? 1f : 0f; return x;
@@ -91,7 +88,6 @@ public class BapeHackScreen extends Screen {
     private final List<List<Setting>> settings = new ArrayList<>();
     private final List<Hit> hits = new ArrayList<>();
 
-    // ===================== stan =====================
     private float ga = 0f;
     private boolean closing = false;
     private long animStart = Util.getMeasuringTimeMs();
@@ -99,10 +95,9 @@ public class BapeHackScreen extends Screen {
     private long nowMs = animStart;
     private float dtCur = 0f;
 
-    // skala renderowania
-    private double gs = 2.0;   // GUI scale (piksele framebuffera na piksel GUI)
-    private float fit = 1f;    // dopasowanie do malego okna
-    private float S = 2f;      // piksele framebuffera na jednostke layoutu
+    private double gs = 2.0;
+    private float fit = 1f;
+    private float S = 2f;
 
     private int openMod = -1;
     private boolean wantOpen = false;
@@ -118,24 +113,28 @@ public class BapeHackScreen extends Screen {
     private final float[] onA = new float[N];
     private final long[] shake = new long[N];
 
-    // edycja tekstu / liczb
     private Setting editS = null;
-    private int editKind = 0; // 1 wartosc suwaka, 2 tekst, 3 kanal koloru
+    private int editKind = 0;
     private int editCh = 0;
     private final StringBuilder buf = new StringBuilder();
 
-    // picker
     private Setting pickSet = null;
     private float pickH, pickS, pickV;
     private int pickA = 255;
 
-    // przeciaganie
     private int dragKind = 0;
     private Hit dragHit = null;
     private Setting dragSet = null;
 
+    private final float[] curX = {OFF_X[0], OFF_X[1], OFF_X[2]};
+    private final float[] curY = {OFF_Y[0], OFF_Y[1], OFF_Y[2]};
+    private int dragCat = -1;
+    private float dragGrabX, dragGrabY;
+    private float baseX0, baseY0;
+
     public BapeHackScreen() {
         super(Text.literal("BapeHack"));
+
         for (int i = 0; i < N; i++) {
             settings.add(new ArrayList<>());
             onA[i] = (i == 8 || BapeHackClient.isEnabled(i)) ? 1f : 0f;
@@ -174,32 +173,30 @@ public class BapeHackScreen extends Screen {
         az.add(rate);
     }
 
-    // =====================================================================
-    //  WARSTWA ZALEZNA OD WERSJI MINECRAFTA
-    //  1.21.2 - 1.21.5: MatrixStack (ponizej).
-    //  1.21.6 - 1.21.8: zamien na Matrix3x2fStack:
-    //     push -> c.getMatrices().pushMatrix();   pop -> c.getMatrices().popMatrix();
-    //     translate -> c.getMatrices().translate(x, y);   scale -> c.getMatrices().scale(s, s);
-    // =====================================================================
     private static void mPush(DrawContext c) { c.getMatrices().push(); }
     private static void mPop(DrawContext c) { c.getMatrices().pop(); }
     private static void mTranslate(DrawContext c, float x, float y) { c.getMatrices().translate(x, y, 0f); }
     private static void mScale(DrawContext c, float s) { c.getMatrices().scale(s, s, 1f); }
 
-    // ===================== pomocnicze =====================
     private int acc() { return BapeHackClient.guiColor & 0xFFFFFF; }
-    private static float sm(float t) { t = Math.max(0f, Math.min(1f, t)); return t * t * (3 - 2 * t); }
+
+    private static float sm(float t) {
+        t = Math.max(0f, Math.min(1f, t));
+        return t * t * (3 - 2 * t);
+    }
+
     private static float approach(float v, float target, float step) {
         return v < target ? Math.min(target, v + step) : Math.max(target, v - step);
     }
+
     private static boolean in(double mx, double my, float x, float y, float w, float h) {
         return mx >= x && mx < x + w && my >= y && my < y + h;
     }
+
     private static double clamp01(double v) { return Math.max(0.0, Math.min(1.0, v)); }
 
     private int col(int argb, float f) {
-        int a = (int) (((argb >>> 24) & 255) * f * ga);
-        a = Math.max(0, Math.min(255, a));
+        int a = Math.max(0, Math.min(255, (int) (((argb >>> 24) & 255) * f * ga)));
         return (a << 24) | (argb & 0xFFFFFF);
     }
 
@@ -216,6 +213,7 @@ public class BapeHackScreen extends Screen {
         int r = (rgb >> 16) & 255, g = (rgb >> 8) & 255, b = rgb & 255;
         int mx = Math.max(r, Math.max(g, b)), mn = Math.min(r, Math.min(g, b));
         float v = mx / 255f, s = mx == 0 ? 0 : (mx - mn) / (float) mx, h = 0;
+
         if (mx != mn) {
             float d = mx - mn;
             if (mx == r) h = ((g - b) / d) % 6f;
@@ -224,6 +222,7 @@ public class BapeHackScreen extends Screen {
             h /= 6f;
             if (h < 0) h += 1f;
         }
+
         return new float[]{h, s, v};
     }
 
@@ -241,28 +240,27 @@ public class BapeHackScreen extends Screen {
     }
 
     private static int rowH(int type) {
-        return switch (type) { case 0 -> 20; case 1 -> 32; case 2 -> 20; case 4 -> 20; default -> 34; };
+        return switch (type) { case 0, 2, 4 -> 20; case 1 -> 32; default -> 34; };
     }
 
     private float settingsHeight(int mod) {
         List<Setting> l = settings.get(mod);
         float sh = 0;
+
         for (int i = 0; i < l.size(); i++) {
             sh += rowH(l.get(i).type);
             if (l.get(i).type == 4) sh += 22 * sm(l.get(i).expand);
             if (i == openColor) sh += (PICK_H + 4) * sm(colorAnim);
         }
+
         return sh;
     }
 
-    private boolean hasSettings(int id) { return !settings.get(id).isEmpty(); }
-    private static boolean contains(int[] a, int v) { for (int x : a) if (x == v) return true; return false; }
+    private static boolean contains(int[] a, int v) {
+        for (int x : a) if (x == v) return true;
+        return false;
+    }
 
-    // =====================================================================
-    //  PRYMITYWY RENDERUJACE (piksele framebuffera, antyaliasing)
-    // =====================================================================
-
-    // cache: dla kazdej pary (promien, grubosc obwodki) lista "runow" pikseli rogu
     private static final Map<Integer, int[][]> CORNERS = new HashMap<>();
 
     private static int cornerAlpha(int px, int py, int r, int t) {
@@ -270,11 +268,13 @@ public class BapeHackScreen extends Screen {
         double len = Math.sqrt(qx * qx + qy * qy);
         double covOut = Math.max(0.0, Math.min(1.0, 0.5 - (len - r)));
         double covIn = 0.0;
+
         if (t > 0) {
             double rin = r - t;
             double sd = rin > 0.01 ? len - rin : Math.max(qx, qy) - rin;
             covIn = Math.max(0.0, Math.min(1.0, 0.5 - sd));
         }
+
         int a = (int) Math.round(Math.max(0.0, covOut - covIn) * 255.0);
         if (a >= 252) a = 255;
         if (a <= 3) a = 0;
@@ -301,6 +301,7 @@ public class BapeHackScreen extends Screen {
                         tmp[n++] = px;
                         tmp[n++] = curA;
                     }
+
                     curA = a;
                     curS = px;
                 }
@@ -318,7 +319,6 @@ public class BapeHackScreen extends Screen {
         return (ca << 24) | (argb & 0xFFFFFF);
     }
 
-    /** Wypelniony (t = 0) lub obwodka (t > 0) zaokraglony prostokat, w pikselach framebuffera. */
     private static void shape(DrawContext c, int x, int y, int w, int h, int r, int t, int argb) {
         if (w <= 0 || h <= 0 || (argb >>> 24) == 0) return;
 
@@ -327,16 +327,18 @@ public class BapeHackScreen extends Screen {
         if (r <= 0) {
             if (t <= 0) {
                 c.fill(x, y, x + w, y + h, argb);
-            } else {
-                t = Math.min(t, Math.min(w, h) / 2);
-                if (t <= 0) t = 1;
-                c.fill(x, y, x + w, y + t, argb);
-                c.fill(x, y + h - t, x + w, y + h, argb);
-                if (h - 2 * t > 0) {
-                    c.fill(x, y + t, x + t, y + h - t, argb);
-                    c.fill(x + w - t, y + t, x + w, y + h - t, argb);
-                }
+                return;
             }
+
+            t = Math.max(1, Math.min(t, Math.min(w, h) / 2));
+            c.fill(x, y, x + w, y + t, argb);
+            c.fill(x, y + h - t, x + w, y + h, argb);
+
+            if (h - 2 * t > 0) {
+                c.fill(x, y + t, x + t, y + h - t, argb);
+                c.fill(x + w - t, y + t, x + w, y + h - t, argb);
+            }
+
             return;
         }
 
@@ -382,15 +384,15 @@ public class BapeHackScreen extends Screen {
     private void box(DrawContext c, float x, float y, float w, float h, float r, int argb, float f) {
         int cc = col(argb, f);
         if ((cc >>> 24) == 0) return;
-        int x0 = R(x), y0 = R(y), x1 = R(x + w), y1 = R(y + h);
-        shape(c, x0, y0, x1 - x0, y1 - y0, R(r), 0, cc);
+        int x0 = R(x), y0 = R(y);
+        shape(c, x0, y0, R(x + w) - x0, R(y + h) - y0, R(r), 0, cc);
     }
 
     private void outline(DrawContext c, float x, float y, float w, float h, float r, int argb, float f) {
         int cc = col(argb, f);
         if ((cc >>> 24) == 0) return;
-        int x0 = R(x), y0 = R(y), x1 = R(x + w), y1 = R(y + h);
-        shape(c, x0, y0, x1 - x0, y1 - y0, R(r), thick(), cc);
+        int x0 = R(x), y0 = R(y);
+        shape(c, x0, y0, R(x + w) - x0, R(y + h) - y0, R(r), thick(), cc);
     }
 
     private void line(DrawContext c, float x, float y, float w, int argb, float f) {
@@ -407,13 +409,12 @@ public class BapeHackScreen extends Screen {
         c.fill(px, R(y), px + thick(), R(y + h), cc);
     }
 
-    private void shadow(DrawContext c, float x, float y, float w, float h, float r, float f) {
+    private void shadow(DrawContext c, float x, float y, float w, float h, float r) {
         for (int i = 4; i >= 1; i--) {
-            box(c, x - i * 2f, y - i * 2f + 3f, w + i * 4f, h + i * 4f, r + i * 2f, 0x0C000000, f);
+            box(c, x - i * 2f, y - i * 2f + 3f, w + i * 4f, h + i * 4f, r + i * 2f, 0x0C000000, 1f);
         }
     }
 
-    // ----- tekst -----
     private final Map<String, Text> textCache = new HashMap<>();
 
     private boolean useFont() {
@@ -421,6 +422,7 @@ public class BapeHackScreen extends Screen {
             customFont = this.client.getResourceManager()
                     .getResource(Identifier.of("bapehack", "font/ui.json")).isPresent();
         }
+
         return customFont;
     }
 
@@ -429,9 +431,7 @@ public class BapeHackScreen extends Screen {
 
         if (t == null) {
             if (textCache.size() > 600) textCache.clear();
-            t = useFont()
-                    ? Text.literal(s).setStyle(Style.EMPTY.withFont(FONT_ID))
-                    : Text.literal(s);
+            t = useFont() ? Text.literal(s).setStyle(Style.EMPTY.withFont(FONT_ID)) : Text.literal(s);
             textCache.put(s, t);
         }
 
@@ -455,13 +455,8 @@ public class BapeHackScreen extends Screen {
         txt(c, s, x, y, rgb, f, 1f);
     }
 
-    // ===================== animacje =====================
     private void updateAnims(float dt, long now) {
-        if (!closing) {
-            ga = sm((now - animStart) / 250f);
-        } else {
-            ga = 1f - sm((now - animStart) / 150f);
-        }
+        ga = closing ? 1f - sm((now - animStart) / 150f) : sm((now - animStart) / 250f);
 
         openAnim = approach(openAnim, wantOpen ? 1f : 0f, dt * 6f);
 
@@ -488,7 +483,6 @@ public class BapeHackScreen extends Screen {
         }
     }
 
-    // ===================== render =====================
     @Override
     public void render(DrawContext c, int mxI, int myI, float delta) {
         long now = Util.getMeasuringTimeMs();
@@ -508,25 +502,45 @@ public class BapeHackScreen extends Screen {
 
         MinecraftClient mc = this.client;
         gs = mc.getWindow().getScaleFactor();
-
-        float needW = TOTAL_W + 16f, needH = 260f;
-        fit = Math.min(1f, Math.min(this.width / needW, this.height / needH));
+        fit = Math.min(1f, Math.min(this.width / (TOTAL_W + 16f), this.height / 260f));
         S = (float) (gs * fit);
 
         float uw = this.width / fit, uh = this.height / fit;
-
-        // dokladna pozycja myszy w jednostkach layoutu
         float mx = (float) (mc.mouse.getX() * this.width / mc.getWindow().getWidth() / fit);
         float my = (float) (mc.mouse.getY() * this.height / mc.getWindow().getHeight() / fit);
 
         float x0 = (uw - TOTAL_W) / 2f;
-        float y0 = Math.max(10f, uh / 2f - 100f) + (1f - ga) * 10f;
+        baseX0 = x0;
+        baseY0 = Math.max(10f, uh / 2f - 100f);
+        float y0 = baseY0 + (1f - ga) * 10f;
 
         mPush(c);
         mScale(c, (float) (1.0 / gs));
 
+        int lsz = Math.round(LOGO_SIZE * S);
+        int lx = Math.round(LOGO_MARGIN * (float) gs) - Math.round(lsz * LOGO_FX);
+        int ly = Math.round(LOGO_MARGIN * (float) gs) - Math.round(lsz * LOGO_FY);
+        int la = Math.max(0, Math.min(255, (int) (255 * ga)));
+
+        if (la > 3) {
+            c.drawTexture(RenderLayer::getGuiTextured, LOGO, lx, ly, 0f, 0f, lsz, lsz,
+                    1000, 1000, 1000, 1000, (la << 24) | 0xFFFFFF);
+        }
+
+        float smooth = 1f - (float) Math.exp(-dtCur * 18f);
+
         for (int ci = 0; ci < 3; ci++) {
-            float colX = x0 + ci * (CW + GAP);
+            float slotX = x0 + ci * (CW + GAP);
+
+            OFF_X[ci] = Math.max(4f - slotX, Math.min(uw - CW - 4f - slotX, OFF_X[ci]));
+            OFF_Y[ci] = Math.max(4f - baseY0, Math.min(uh - HEAD - 4f - baseY0, OFF_Y[ci]));
+
+            curX[ci] += (OFF_X[ci] - curX[ci]) * smooth;
+            curY[ci] += (OFF_Y[ci] - curY[ci]) * smooth;
+
+            float colX = slotX + curX[ci];
+            float py = y0 + curY[ci];
+
             int[] mods = CATMODS[ci];
             boolean hasOpen = openMod >= 0 && contains(mods, openMod);
             float a = hasOpen ? sm(openAnim) : 0f;
@@ -539,37 +553,38 @@ public class BapeHackScreen extends Screen {
                 h = baseH + (openH - baseH) * a;
             }
 
-            panel(c, colX, y0, h, CAT[ci]);
+            panel(c, colX, py, h, CAT[ci], dragCat == ci);
+
+            if (!closing) hits.add(new Hit(colX, py, CW, HEAD, 20, ci, 0));
 
             for (int k = 0; k < mods.length; k++) {
                 int id = mods[k];
                 boolean sel = hasOpen && id == openMod;
                 float f = hasOpen ? (sel ? 1f : 1f - a) : 1f;
-                float cy = y0 + HEAD + k * STEP;
+                float cy = py + HEAD + k * STEP;
 
-                if (sel) cy = cy + ((y0 + HEAD) - cy) * a;
+                if (sel) cy = cy + ((py + HEAD) - cy) * a;
                 if (f > 0.02f) card(c, colX + 6, cy, CW - 12, id, f, mx, my);
             }
 
             if (hasOpen && a > 0.02f) {
-                drawSettings(c, colX + 6, y0 + HEAD + STEP + 2, CW - 12, openMod, a, mx, my);
+                drawSettings(c, colX + 6, py + HEAD + STEP + 2, CW - 12, openMod, a, mx, my);
             }
         }
 
         mPop(c);
     }
 
-    private void panel(DrawContext c, float x, float y, float h, String title) {
+    private void panel(DrawContext c, float x, float y, float h, String title, boolean drag) {
         int ac = acc();
 
-        shadow(c, x, y, CW, h, 10f, 1f);
+        shadow(c, x, y, CW, h, 10f);
         box(c, x, y, CW, h, 10f, PANEL_BG, 1f);
         box(c, x + 1.5f, y + 1.5f, CW - 3f, HEAD - 6f, 8f, 0x12FFFFFF, 1f);
-        outline(c, x, y, CW, h, 10f, 0x34FFFFFF, 1f);
+        outline(c, x, y, CW, h, 10f, drag ? ((0x90 << 24) | ac) : 0x34FFFFFF, 1f);
 
         float sc = 1.2f;
-        float w = tw(title) * sc;
-        txt(c, title, x + (CW - w) / 2f, y + (HEAD - 9f * sc) / 2f - 2f, ac, 1f, sc);
+        txt(c, title, x + (CW - tw(title) * sc) / 2f, y + (HEAD - 9f * sc) / 2f - 2f, ac, 1f, sc);
 
         line(c, x + 14f, y + HEAD - 5f, CW - 28f, (0x70 << 24) | ac, 1f);
         line(c, x + 24f, y + HEAD - 4f, CW - 48f, (0x1C << 24) | ac, 1f);
@@ -601,34 +616,27 @@ public class BapeHackScreen extends Screen {
             box(c, cx - 3f, y - 3f, w + 6f, CARD_H + 6f, 9f, (((int) (0x0C * oa)) << 24) | ac, f);
         }
 
-        int fillOff = mix(0x1CFFFFFF, 0x34FFFFFF, ha);
         int fillOn = (((int) (0x52 + 0x22 * ha)) << 24) | ac;
-        box(c, cx, y, w, CARD_H, 6f, mix(fillOff, fillOn, oa), f);
+        box(c, cx, y, w, CARD_H, 6f, mix(mix(0x1CFFFFFF, 0x34FFFFFF, ha), fillOn, oa), f);
 
         int bOff = mix(0x30FFFFFF, (0x78 << 24) | ac, ha * 0.65f);
         int bOn = ((0xC8 + (int) (0x37 * ha)) << 24) | ac;
         outline(c, cx, y, w, CARD_H, 6f, mix(bOff, bOn, oa), f);
 
         String name = BapeHackClient.MODULE_NAMES[id];
-        float tww = tw(name);
         float s = sm(slide[id]);
-        float centerX = x + (w - tww) / 2f;
-        float leftX = x + 9f;
-        float tx = centerX + (leftX - centerX) * s + sx;
-        int tc = mix(0xFFD6DAE0, 0xFFFFFFFF, oa);
+        float centerX = x + (w - tw(name)) / 2f;
+        float tx = centerX + ((x + 9f) - centerX) * s + sx;
 
-        txt(c, name, tx, y + (CARD_H - 9f) / 2f, tc, f);
+        txt(c, name, tx, y + (CARD_H - 9f) / 2f, mix(0xFFD6DAE0, 0xFFFFFFFF, oa), f);
 
         if (s > 0.02f) {
-            String right;
+            String right = "";
 
             if (bindingId == id) {
-                String[] D = {"", ".", "..", "..."};
-                right = D[(int) ((nowMs / 320) % 4)];
+                right = new String[]{"", ".", "..", "..."}[(int) ((nowMs / 320) % 4)];
             } else if (BapeHackClient.binds[id] >= 0) {
                 right = shortKey(BapeHackClient.binds[id]);
-            } else {
-                right = "";
             }
 
             if (!right.isEmpty()) {
@@ -652,10 +660,9 @@ public class BapeHackScreen extends Screen {
 
             switch (s.type) {
                 case 0 -> {
-                    boolean on = s.gb.getAsBoolean();
                     boolean hv = live && in(mx, my, x, cy, w, 18);
 
-                    s.anim = approach(s.anim, on ? 1f : 0f, dtCur * 9f);
+                    s.anim = approach(s.anim, s.gb.getAsBoolean() ? 1f : 0f, dtCur * 9f);
                     s.hov = approach(s.hov, hv ? 1f : 0f, dtCur * 10f);
 
                     float t = sm(s.anim);
@@ -676,21 +683,18 @@ public class BapeHackScreen extends Screen {
 
                 case 1 -> {
                     float v = s.gf.get();
-                    txt(c, s.label, x + 5, cy + 2.5f, TEXT, a);
-
-                    float bx = x + w - 40, by = cy;
                     boolean ed = editS == s && editKind == 1;
+                    float bx = x + w - 40;
 
-                    box(c, bx, by, 38, 12, 4f, ed ? ((0x50 << 24) | ac) : 0x22FFFFFF, a);
-                    outline(c, bx, by, 38, 12, 4f, ed ? ((0xC0 << 24) | ac) : 0x34FFFFFF, a);
+                    txt(c, s.label, x + 5, cy + 2.5f, TEXT, a);
+                    box(c, bx, cy, 38, 12, 4f, ed ? ((0x50 << 24) | ac) : 0x22FFFFFF, a);
+                    outline(c, bx, cy, 38, 12, 4f, ed ? ((0xC0 << 24) | ac) : 0x34FFFFFF, a);
 
                     String vs = ed ? buf + cursor() : fmt(s, v);
-                    txt(c, vs, bx + (38 - tw(vs)) / 2f, by + 1.5f, TEXT, a);
+                    txt(c, vs, bx + (38 - tw(vs)) / 2f, cy + 1.5f, TEXT, a);
 
                     float tx = x + 4, ty = cy + 21, tww = w - 8;
-                    float frac = (v - s.min) / (s.max - s.min);
-                    frac = Math.max(0f, Math.min(1f, frac));
-                    float fw = tww * frac;
+                    float fw = tww * Math.max(0f, Math.min(1f, (v - s.min) / (s.max - s.min)));
 
                     box(c, tx, ty, tww, 3f, 1.5f, 0x30FFFFFF, a);
                     box(c, tx, ty, Math.max(3f, fw), 3f, 1.5f, 0xFF000000 | ac, a);
@@ -698,20 +702,18 @@ public class BapeHackScreen extends Screen {
                     box(c, tx + fw - 4f, ty - 2f, 8f, 8f, 4f, 0xFFFFFFFF, a);
 
                     if (live) {
-                        hits.add(new Hit(bx, by, 38, 12, 4, i, 0));
+                        hits.add(new Hit(bx, cy, 38, 12, 4, i, 0));
                         hits.add(new Hit(tx - 2, ty - 6, tww + 4, 14, 3, i, 0));
                     }
                 }
 
                 case 2 -> {
                     int argb = s.gc.getAsInt();
-                    txt(c, s.label, x + 5, cy + 4.5f, TEXT, a);
-
                     float sx = x + w - 33, sy = cy + 3;
-                    int shown = s.alpha ? argb : (0xFF000000 | argb);
 
+                    txt(c, s.label, x + 5, cy + 4.5f, TEXT, a);
                     box(c, sx, sy, 28, 12, 4f, 0xFF20232A, a);
-                    box(c, sx, sy, 28, 12, 4f, shown, a);
+                    box(c, sx, sy, 28, 12, 4f, s.alpha ? argb : (0xFF000000 | argb), a);
                     outline(c, sx, sy, 28, 12, 4f, 0x66FFFFFF, a);
 
                     if (live) hits.add(new Hit(x, cy, w, 18, 5, i, 0));
@@ -727,14 +729,11 @@ public class BapeHackScreen extends Screen {
 
                     float ha = sm(s.hov), ex = sm(s.expand);
                     int sel = Math.max(0, Math.min(s.opts.length - 1, s.gi.getAsInt()));
+                    String cur = s.opts[sel];
 
                     box(c, x, cy, w, 18, 6f, mix(0x1CFFFFFF, 0x34FFFFFF, ha), a);
-                    outline(c, x, cy, w, 18, 6f,
-                            mix(0x30FFFFFF, (0x78 << 24) | ac, Math.max(ha * 0.65f, ex)), a);
-
+                    outline(c, x, cy, w, 18, 6f, mix(0x30FFFFFF, (0x78 << 24) | ac, Math.max(ha * 0.65f, ex)), a);
                     txt(c, s.label, x + 8, cy + 4.5f, TEXT, a);
-
-                    String cur = s.opts[sel];
                     txt(c, cur, x + w - 8 - tw(cur), cy + 4.5f, ac, a);
 
                     if (live) hits.add(new Hit(x, cy, w, 18, 11, i, 0));
@@ -744,46 +743,36 @@ public class BapeHackScreen extends Screen {
                         float by = cy + 21f;
                         float half = w / 2f;
                         boolean act = live && ex > 0.9f;
-                        boolean hovL = act && in(mx, my, x, by, half, 16);
-                        boolean hovR = act && in(mx, my, x + half, by, half, 16);
 
-                        // jeden duzy przycisk
                         box(c, x, by, w, 16, 6f, 0x1CFFFFFF, ae);
                         outline(c, x, by, w, 16, 6f, 0x30FFFFFF, ae);
 
                         s.pos = approach(s.pos, sel, dtCur * 8f);
                         float slideT = sm(s.pos);
 
-                        // najechana, niewybrana polowa
                         for (int k = 0; k < 2; k++) {
-                            boolean hvk = k == 0 ? hovL : hovR;
-
-                            if (k != sel && hvk) {
+                            if (k != sel && act && in(mx, my, x + k * half, by, half, 16)) {
                                 float hx = k == 0 ? x + 1.5f : x + half + 0.75f;
                                 box(c, hx, by + 1.5f, half - 2.25f, 13f, 4.5f, 0x22FFFFFF, ae);
                             }
                         }
 
-                        // wybrane podswietlenie przesuwa sie plynnie w bok
                         float ow = half - 2.25f;
-                        float ox = (x + 1.5f) + ((x + half + 0.75f) - (x + 1.5f)) * slideT;
+                        float ox = (x + 1.5f) + (half - 0.75f) * slideT;
+
                         box(c, ox - 1.5f, by - 0.5f, ow + 3f, 17f, 7f, (0x1C << 24) | ac, ae);
                         box(c, ox, by + 1.5f, ow, 13f, 4.5f, (0x6A << 24) | ac, ae);
                         outline(c, ox, by + 1.5f, ow, 13f, 4.5f, (0xDC << 24) | ac, ae);
 
-                        // linia po srodku
                         vline(c, x + half - 0.4f, by + 4f, 8f, 0x44FFFFFF, ae);
 
-                        // teksty
                         for (int k = 0; k < 2; k++) {
                             String o = s.opts[k];
-                            float cx0 = k == 0 ? x : x + half;
                             float near = Math.max(0f, 1f - Math.abs(slideT - k));
-                            txt(c, o, cx0 + (half - tw(o)) / 2f, by + 3.5f,
+                            txt(c, o, x + k * half + (half - tw(o)) / 2f, by + 3.5f,
                                     mix(0xFF000000 | TEXT, 0xFFFFFFFF, near), ae);
                         }
 
-                        // klikalne obie polowy
                         if (act) {
                             hits.add(new Hit(x, by, half, 16, 12, i, 0));
                             hits.add(new Hit(x + half, by, half, 16, 12, i, 1));
@@ -792,15 +781,13 @@ public class BapeHackScreen extends Screen {
                 }
 
                 default -> {
-                    txt(c, s.label, x + 5, cy + 1.5f, TEXT_DIM, a);
-
                     boolean ed = editS == s && editKind == 2;
 
+                    txt(c, s.label, x + 5, cy + 1.5f, TEXT_DIM, a);
                     box(c, x, cy + 13, w, 15, 5f, ed ? ((0x44 << 24) | ac) : 0x22FFFFFF, a);
                     outline(c, x, cy + 13, w, 15, 5f, ed ? ((0xC8 << 24) | ac) : 0x34FFFFFF, a);
 
                     String t = ed ? buf.toString() + cursor() : s.gs.get();
-
                     while (tw(t) > w - 12 && t.length() > 1) t = t.substring(1);
 
                     txt(c, t, x + 6, cy + 16.5f, TEXT, a);
@@ -846,65 +833,50 @@ public class BapeHackScreen extends Screen {
         box(c, x - 3, y - 3, 134, 74, 6f, 0x26000000, f);
         outline(c, x - 3, y - 3, 134, 74, 6f, 0x22FFFFFF, f);
 
-        // kwadrat nasycenie / jasnosc (paski pionowe z gradientem)
         int px0 = R(svx), px1 = R(svx + svw), py0 = R(y), py1 = R(y + svh);
         int pw = px1 - px0;
         int n = Math.max(1, Math.min(pw, 72));
 
         for (int i = 0; i < n; i++) {
-            int a0 = px0 + i * pw / n, a1 = px0 + (i + 1) * pw / n;
             int top = 0xFF000000 | (MathHelper.hsvToRgb(pickH, (i + 0.5f) / n, 1f) & 0xFFFFFF);
-            c.fillGradient(a0, py0, a1, py1, col(top, f), col(0xFF000000, f));
+            c.fillGradient(px0 + i * pw / n, py0, px0 + (i + 1) * pw / n, py1, col(top, f), col(0xFF000000, f));
         }
 
         outline(c, svx, y, svw, svh, 0f, 0x66FFFFFF, f);
 
-        float kx = svx + pickS * svw, ky = y + (1f - pickV) * svh;
-        kx = Math.max(svx + 3, Math.min(svx + svw - 3, kx));
-        ky = Math.max(y + 3, Math.min(y + svh - 3, ky));
+        float kx = Math.max(svx + 3, Math.min(svx + svw - 3, svx + pickS * svw));
+        float ky = Math.max(y + 3, Math.min(y + svh - 3, y + (1f - pickV) * svh));
 
         box(c, kx - 4, ky - 4, 8, 8, 4f, 0xFFFFFFFF, f);
         box(c, kx - 2.5f, ky - 2.5f, 5, 5, 2.5f, 0xFF000000 | rgb, f);
 
-        // pasek alfa (pionowy)
         if (s.alpha) {
             int ax0 = R(x + 48), ax1 = R(x + 54);
             c.fill(ax0, py0, ax1, py1, col(0xFF3A3D44, f));
             c.fillGradient(ax0, py0, ax1, py1, col(0xFF000000 | rgb, f), col(0x08000000 | rgb, f));
             outline(c, x + 48, y, 6, svh, 0f, 0x66FFFFFF, f);
-
-            float ay = y + (1f - pickA / 255f) * (svh - 4);
-            box(c, x + 45.5f, ay, 11, 4, 2f, 0xFFFFFFFF, f);
+            box(c, x + 45.5f, y + (1f - pickA / 255f) * (svh - 4), 11, 4, 2f, 0xFFFFFFFF, f);
         }
 
-        // pasek odcienia (poziomy)
-        int hx0 = R(x), hx1 = R(x + 128), hy0 = R(y + 60), hy1 = R(y + 66);
-        int hw = hx1 - hx0;
+        int hx0 = R(x), hw = R(x + 128) - hx0, hy0 = R(y + 60), hy1 = R(y + 66);
         int hn = Math.max(1, Math.min(hw, 96));
 
         for (int i = 0; i < hn; i++) {
-            int a0 = hx0 + i * hw / hn, a1 = hx0 + (i + 1) * hw / hn;
             int hc = 0xFF000000 | (MathHelper.hsvToRgb((i + 0.5f) / hn, 1f, 1f) & 0xFFFFFF);
-            c.fill(a0, hy0, a1, hy1, col(hc, f));
+            c.fill(hx0 + i * hw / hn, hy0, hx0 + (i + 1) * hw / hn, hy1, col(hc, f));
         }
 
         outline(c, x, y + 60, 128, 6, 0f, 0x66FFFFFF, f);
+        box(c, x + pickH * 127f - 2f, y + 58, 4, 10, 2f, 0xFFFFFFFF, f);
 
-        float hk = x + pickH * 127f;
-        box(c, hk - 2f, y + 58, 4, 10, 2f, 0xFFFFFFFF, f);
-
-        // pola R G B A
         String[] names = {"R", "G", "B", "A"};
         int[] vals = {(rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, pickA};
 
-        for (int k = 0; k < 4; k++) {
-            if (k == 3 && !s.alpha) break;
-
+        for (int k = 0; k < (s.alpha ? 4 : 3); k++) {
             float fy = y + k * 13;
-            txt(c, names[k], x + 1, fy + 1.5f, TEXT_DIM, f);
-
             boolean ed = editS == s && editKind == 3 && editCh == k;
 
+            txt(c, names[k], x + 1, fy + 1.5f, TEXT_DIM, f);
             box(c, x + 9, fy, 34, 11, 3.5f, ed ? ((0x50 << 24) | acc()) : 0x22FFFFFF, f);
             outline(c, x + 9, fy, 34, 11, 3.5f, ed ? ((0xC8 << 24) | acc()) : 0x34FFFFFF, f);
 
@@ -921,7 +893,6 @@ public class BapeHackScreen extends Screen {
         }
     }
 
-    // ===================== picker / edycja =====================
     private void applyPick() {
         if (pickSet == null) return;
         int a = pickSet.alpha ? pickA : 255;
@@ -951,8 +922,7 @@ public class BapeHackScreen extends Screen {
 
         try {
             if (kind == 1) {
-                float v = Float.parseFloat(buf.toString().replace(',', '.'));
-                v = Math.max(s.min, Math.min(s.max, v));
+                float v = Math.max(s.min, Math.min(s.max, Float.parseFloat(buf.toString().replace(',', '.'))));
                 if (s.dec == 0) v = Math.round(v);
                 s.sf.accept(v);
             } else if (kind == 3) {
@@ -978,8 +948,7 @@ public class BapeHackScreen extends Screen {
         float f = (float) clamp01((mx - h.x - 2) / (double) (h.w - 4));
         float v = s.min + f * (s.max - s.min);
         if (s.step > 0) v = Math.round(v / s.step) * s.step;
-        v = Math.max(s.min, Math.min(s.max, v));
-        s.sf.accept(v);
+        s.sf.accept(Math.max(s.min, Math.min(s.max, v)));
     }
 
     private void dragPicker(double mx, double my) {
@@ -999,7 +968,6 @@ public class BapeHackScreen extends Screen {
         applyPick();
     }
 
-    // ===================== wejscie =====================
     @Override
     public boolean mouseClicked(double mxG, double myG, int button) {
         if (closing) return true;
@@ -1011,13 +979,27 @@ public class BapeHackScreen extends Screen {
 
         for (int i = hits.size() - 1; i >= 0; i--) {
             Hit h = hits.get(i);
-            if (in(mx, my, h.x, h.y, h.w, h.h)) { hit = h; break; }
+
+            if (in(mx, my, h.x, h.y, h.w, h.h)) {
+                hit = h;
+                break;
+            }
         }
 
         if (bindingId >= 0 && !(hit != null && hit.kind == 1 && button == 2)) bindingId = -1;
 
         if (hit == null) {
             if (button == 1 && wantOpen) collapse();
+            return true;
+        }
+
+        if (hit.kind == 20) {
+            if (button == 0) {
+                dragCat = hit.a;
+                dragGrabX = (float) mx - (baseX0 + hit.a * (CW + GAP) + curX[hit.a]);
+                dragGrabY = (float) my - (baseY0 + curY[hit.a]);
+            }
+
             return true;
         }
 
@@ -1028,19 +1010,17 @@ public class BapeHackScreen extends Screen {
                 if (id == 8) this.close();
                 else BapeHackClient.toggle(id);
             } else if (button == 1) {
-                if (hasSettings(id)) {
-                    if (openMod == id && wantOpen) {
-                        collapse();
-                    } else {
-                        openMod = id;
-                        wantOpen = true;
-                        openAnim = 0f;
-                        openColor = -1;
-                        pickSet = null;
-                        closeChoices(true);
-                    }
-                } else {
+                if (settings.get(id).isEmpty()) {
                     shake[id] = Util.getMeasuringTimeMs();
+                } else if (openMod == id && wantOpen) {
+                    collapse();
+                } else {
+                    openMod = id;
+                    wantOpen = true;
+                    openAnim = 0f;
+                    openColor = -1;
+                    pickSet = null;
+                    closeChoices(true);
                 }
             } else if (button == 2) {
                 bindingId = id;
@@ -1068,13 +1048,11 @@ public class BapeHackScreen extends Screen {
                 startEdit(1, s, 0, editStr(s));
             }
             case 5 -> {
-                Setting s = list.get(hit.a);
-
                 if (openColor == hit.a) {
                     openColor = -1;
                 } else {
                     openColor = hit.a;
-                    openPicker(s);
+                    openPicker(list.get(hit.a));
                 }
             }
             case 6, 7, 8 -> {
@@ -1094,10 +1072,7 @@ public class BapeHackScreen extends Screen {
                 Setting s = list.get(hit.a);
                 s.open = !s.open;
             }
-            case 12 -> {
-                Setting s = list.get(hit.a);
-                s.si.accept(hit.b);
-            }
+            case 12 -> list.get(hit.a).si.accept(hit.b);
             default -> { }
         }
 
@@ -1113,6 +1088,12 @@ public class BapeHackScreen extends Screen {
 
     @Override
     public boolean mouseDragged(double mx, double my, int button, double dx, double dy) {
+        if (button == 0 && dragCat >= 0) {
+            OFF_X[dragCat] = (float) (mx / fit) - dragGrabX - (baseX0 + dragCat * (CW + GAP));
+            OFF_Y[dragCat] = (float) (my / fit) - dragGrabY - baseY0;
+            return true;
+        }
+
         if (button == 0 && dragKind != 0) {
             double ux = mx / fit, uy = my / fit;
 
@@ -1127,6 +1108,7 @@ public class BapeHackScreen extends Screen {
 
     @Override
     public boolean mouseReleased(double mx, double my, int button) {
+        dragCat = -1;
         dragKind = 0;
         dragHit = null;
         dragSet = null;
