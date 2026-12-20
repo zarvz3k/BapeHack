@@ -153,6 +153,10 @@ public class BapeHackScreen extends Screen {
         he.add(Setting.check("Ukryj Banery", () -> BapeHackClient.hideBanners, v -> BapeHackClient.hideBanners = v));
         he.add(Setting.check("Ukryj Obrazy", () -> BapeHackClient.hidePaintings, v -> BapeHackClient.hidePaintings = v));
 
+        List<Setting> as = settings.get(1);
+        as.add(Setting.check("ItemFrame", () -> BapeHackClient.antyFrame, v -> BapeHackClient.antyFrame = v));
+        as.add(Setting.check("Decorated Pot", () -> BapeHackClient.antyPot, v -> BapeHackClient.antyPot = v));
+
         List<Setting> np = settings.get(2);
         np.add(Setting.text("Ukryj nick", 32, () -> BapeHackClient.nameHide, v -> BapeHackClient.nameHide = v));
         np.add(Setting.text("Zamień nick", 48, () -> BapeHackClient.nameReplace, v -> BapeHackClient.nameReplace = v));
