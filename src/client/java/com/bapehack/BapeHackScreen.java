@@ -10,6 +10,7 @@ import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.Util;
 import net.minecraft.util.math.MathHelper;
+import net.minecraft.util.math.RotationAxis;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
@@ -41,6 +42,9 @@ public class BapeHackScreen extends Screen {
     private static final Identifier LOGO = Identifier.of("bapehack", "textures/gui/logo.png");
     private static final float LOGO_SIZE = 100f, LOGO_MARGIN = 5f;
     private static final float LOGO_FX = 0.203f, LOGO_FY = 0.243f;
+    private static final float LOGO_FW = 0.594f, LOGO_FH = 0.513f;
+    private static final float SWING_W0 = 7.5f, SWING_ZETA = 0.16f, SWING_GAIN = 0.008f, SWING_LEAN = 0.012f;
+    private static final float SWING_MAX = (float) Math.toRadians(20.0);
     private static Boolean customFont = null;
 
     private static final float[] OFF_X = new float[3];
@@ -54,6 +58,7 @@ public class BapeHackScreen extends Screen {
         IntSupplier gc; IntConsumer sc; boolean alpha;
         Supplier<String> gs; Consumer<String> ss; int maxLen;
         float anim, hov, pos;
+        BooleanSupplier vis; float shown = 1f;
         int dec = 1; String suf = "";
         String[] opts; IntSupplier gi; IntConsumer si; boolean open; float expand;
 
@@ -66,6 +71,7 @@ public class BapeHackScreen extends Screen {
         static Setting color(String l, boolean alpha, IntSupplier g, IntConsumer s) {
             Setting x = new Setting(); x.type = 2; x.label = l; x.alpha = alpha; x.gc = g; x.sc = s; return x;
         }
+        Setting when(BooleanSupplier v) { vis = v; shown = v.getAsBoolean() ? 1f : 0f; return this; }
         static Setting percent(String l, float min, float max, Supplier<Float> g, Consumer<Float> s) {
             Setting x = slider(l, min, max, 1f, g, s); x.dec = 0; x.suf = "%"; return x;
         }
@@ -131,7 +137,8 @@ public class BapeHackScreen extends Screen {
     private int dragCat = -1;
     private float dragGrabX, dragGrabY;
     private float baseX0, baseY0;
-
+    private float logoCurX, logoCurY, logoPrevVx, logoAng, logoVel, logoGrabX, logoGrabY;
+    private boolean logoInit, dragLogo;
     public BapeHackScreen() {
         super(Text.literal("BapeHack"));
 
@@ -158,7 +165,14 @@ public class BapeHackScreen extends Screen {
         pt.add(Setting.slider("Czas", 1, 120, 1, () -> BapeHackClient.pearlDuration, v -> BapeHackClient.pearlDuration = v));
         pt.add(Setting.color("Kolor", true, () -> BapeHackClient.pearlColor, v -> BapeHackClient.pearlColor = v));
 
-        settings.get(8).add(Setting.color("Kolor", false, () -> BapeHackClient.guiColor, v -> BapeHackClient.guiColor = v));
+        List<Setting> cg = settings.get(8);
+        cg.add(Setting.color("Kolor", false, () -> BapeHackClient.guiColor, v -> BapeHackClient.guiColor = v));
+        cg.add(Setting.check("Logo BapeHack", () -> BapeHackClient.logoEnabled, v -> BapeHackClient.logoEnabled = v));
+        cg.add(Setting.percent("Skala logo", 50, 200,
+                () -> BapeHackClient.logoScale * 100f,
+                v -> BapeHackClient.logoScale = Math.round(v) / 100f).when(() -> BapeHackClient.logoEnabled));
+        cg.add(Setting.check("Animacja logo", () -> BapeHackClient.logoAnim, v -> BapeHackClient.logoAnim = v)
+                .when(() -> BapeHackClient.logoEnabled));
 
         List<Setting> az = settings.get(9);
         az.add(Setting.choice("Sprawdź:", new String[]{"Opis", "Chat"},
@@ -177,6 +191,7 @@ public class BapeHackScreen extends Screen {
     private static void mPop(DrawContext c) { c.getMatrices().pop(); }
     private static void mTranslate(DrawContext c, float x, float y) { c.getMatrices().translate(x, y, 0f); }
     private static void mScale(DrawContext c, float s) { c.getMatrices().scale(s, s, 1f); }
+    private static void mRotate(DrawContext c, float deg) { c.getMatrices().multiply(RotationAxis.POSITIVE_Z.rotationDegrees(deg)); }
 
     private int acc() { return BapeHackClient.guiColor & 0xFFFFFF; }
 
@@ -248,8 +263,8 @@ public class BapeHackScreen extends Screen {
         float sh = 0;
 
         for (int i = 0; i < l.size(); i++) {
-            sh += rowH(l.get(i).type);
-            if (l.get(i).type == 4) sh += 22 * sm(l.get(i).expand);
+            Setting st = l.get(i);
+            sh += (rowH(st.type) + (st.type == 4 ? 22 * sm(st.expand) : 0f)) * sm(st.shown);
             if (i == openColor) sh += (PICK_H + 4) * sm(colorAnim);
         }
 
@@ -470,6 +485,7 @@ public class BapeHackScreen extends Screen {
         for (List<Setting> l : settings) {
             for (Setting st : l) {
                 if (st.type == 4) st.expand = approach(st.expand, st.open ? 1f : 0f, dt * 7f);
+                if (st.vis != null) st.shown = approach(st.shown, st.vis.getAsBoolean() ? 1f : 0f, dt * 7f);
             }
         }
 
@@ -517,15 +533,7 @@ public class BapeHackScreen extends Screen {
         mPush(c);
         mScale(c, (float) (1.0 / gs));
 
-        int lsz = Math.round(LOGO_SIZE * S);
-        int lx = Math.round(LOGO_MARGIN * (float) gs) - Math.round(lsz * LOGO_FX);
-        int ly = Math.round(LOGO_MARGIN * (float) gs) - Math.round(lsz * LOGO_FY);
-        int la = Math.max(0, Math.min(255, (int) (255 * ga)));
-
-        if (la > 3) {
-            c.drawTexture(RenderLayer::getGuiTextured, LOGO, lx, ly, 0f, 0f, lsz, lsz,
-                    1000, 1000, 1000, 1000, (la << 24) | 0xFFFFFF);
-        }
+        drawLogo(c);
 
         float smooth = 1f - (float) Math.exp(-dtCur * 18f);
 
@@ -553,6 +561,81 @@ public class BapeHackScreen extends Screen {
                 h = baseH + (openH - baseH) * a;
             }
 
+                private boolean inLogo(double mx, double my) {
+        float gsz = LOGO_SIZE * BapeHackClient.logoScale * fit;
+        float x = LOGO_MARGIN + logoCurX, y = LOGO_MARGIN + logoCurY;
+        return mx >= x - 3 && mx < x + gsz * LOGO_FW + 3 && my >= y - 3 && my < y + gsz * LOGO_FH + 3;
+    }
+
+    private void swing(float dt, float vx) {
+        if (!BapeHackClient.logoAnim || dt <= 0f) {
+            logoAng = 0f;
+            logoVel = 0f;
+            logoPrevVx = 0f;
+            return;
+        }
+
+        vx *= (float) gs * 0.5f;
+
+        float ax = Math.max(-15000f, Math.min(15000f, (vx - logoPrevVx) / dt));
+        logoPrevVx = vx;
+
+        float drive = ax * SWING_GAIN + vx * SWING_LEAN;
+        int steps = Math.max(1, (int) Math.ceil(dt / 0.008f));
+        float h = dt / steps;
+
+        for (int i = 0; i < steps; i++) {
+            float acc = -SWING_W0 * SWING_W0 * logoAng - 2f * SWING_ZETA * SWING_W0 * logoVel + drive;
+            logoVel += acc * h;
+            logoAng += logoVel * h;
+
+            if (Math.abs(logoAng) > SWING_MAX) {
+                float sg = Math.signum(logoAng);
+                logoAng = sg * SWING_MAX;
+                if (logoVel * sg > 0f) logoVel = -logoVel * 0.35f;
+            }
+        }
+    }
+
+    private void drawLogo(DrawContext c) {
+        if (!BapeHackClient.logoEnabled) return;
+
+        float gsz = LOGO_SIZE * BapeHackClient.logoScale * fit;
+
+        BapeHackClient.logoX = Math.max(-LOGO_MARGIN, Math.min(this.width - LOGO_MARGIN - gsz * LOGO_FW, BapeHackClient.logoX));
+        BapeHackClient.logoY = Math.max(-LOGO_MARGIN, Math.min(this.height - LOGO_MARGIN - gsz * LOGO_FH, BapeHackClient.logoY));
+
+        if (!logoInit) {
+            logoCurX = BapeHackClient.logoX;
+            logoCurY = BapeHackClient.logoY;
+            logoInit = true;
+        }
+
+        float prevX = logoCurX;
+        float k = 1f - (float) Math.exp(-dtCur * 22f);
+        logoCurX += (BapeHackClient.logoX - logoCurX) * k;
+        logoCurY += (BapeHackClient.logoY - logoCurY) * k;
+
+        swing(dtCur, dtCur > 0f ? (logoCurX - prevX) / dtCur : 0f);
+
+        int la = Math.max(0, Math.min(255, (int) (255 * ga)));
+        if (la <= 3) return;
+
+        int lsz = Math.round(gsz * (float) gs);
+        int lx = Math.round((LOGO_MARGIN + logoCurX) * (float) gs) - Math.round(lsz * LOGO_FX);
+        int ly = Math.round((LOGO_MARGIN + logoCurY) * (float) gs) - Math.round(lsz * LOGO_FY);
+
+        float pvx = lx + lsz * 0.5f, pvy = ly + lsz * LOGO_FY;
+
+        mPush(c);
+        mTranslate(c, pvx, pvy);
+        mRotate(c, (float) Math.toDegrees(logoAng));
+        mTranslate(c, -pvx, -pvy);
+        c.drawTexture(RenderLayer::getGuiTextured, LOGO, lx, ly, 0f, 0f, lsz, lsz,
+                1000, 1000, 1000, 1000, (la << 24) | 0xFFFFFF);
+        mPop(c);
+    }
+        
             panel(c, colX, py, h, CAT[ci], dragCat == ci);
 
             if (!closing) hits.add(new Hit(colX, py, CW, HEAD, 20, ci, 0));
@@ -650,13 +733,19 @@ public class BapeHackScreen extends Screen {
 
     private void drawSettings(DrawContext c, float x, float y, float w, int mod, float a0, float mx, float my) {
         List<Setting> list = settings.get(mod);
-        boolean live = a0 > 0.6f;
-        float a = a0 * a0;
+        boolean liveAll = a0 > 0.6f;
+        float aBase = a0 * a0;
         int ac = acc();
         float cy = y;
 
         for (int i = 0; i < list.size(); i++) {
             Setting s = list.get(i);
+            float vk = sm(s.shown);
+
+            if (vk < 0.01f) continue;
+
+            boolean live = liveAll && vk > 0.9f;
+            float a = aBase * vk * vk;
 
             switch (s.type) {
                 case 0 -> {
@@ -796,8 +885,7 @@ public class BapeHackScreen extends Screen {
                 }
             }
 
-            cy += rowH(s.type);
-            if (s.type == 4) cy += 22 * sm(s.expand);
+            cy += (rowH(s.type) + (s.type == 4 ? 22 * sm(s.expand) : 0f)) * vk;
             if (i == openColor) cy += (PICK_H + 4) * sm(colorAnim);
         }
     }
@@ -989,6 +1077,13 @@ public class BapeHackScreen extends Screen {
         if (bindingId >= 0 && !(hit != null && hit.kind == 1 && button == 2)) bindingId = -1;
 
         if (hit == null) {
+            if (button == 0 && BapeHackClient.logoEnabled && inLogo(mxG, myG)) {
+                dragLogo = true;
+                logoGrabX = (float) mxG - (LOGO_MARGIN + logoCurX);
+                logoGrabY = (float) myG - (LOGO_MARGIN + logoCurY);
+                return true;
+            }
+
             if (button == 1 && wantOpen) collapse();
             return true;
         }
@@ -1088,6 +1183,12 @@ public class BapeHackScreen extends Screen {
 
     @Override
     public boolean mouseDragged(double mx, double my, int button, double dx, double dy) {
+        if (button == 0 && dragLogo) {
+            BapeHackClient.logoX = (float) mx - logoGrabX - LOGO_MARGIN;
+            BapeHackClient.logoY = (float) my - logoGrabY - LOGO_MARGIN;
+            return true;
+        }
+        
         if (button == 0 && dragCat >= 0) {
             OFF_X[dragCat] = (float) (mx / fit) - dragGrabX - (baseX0 + dragCat * (CW + GAP));
             OFF_Y[dragCat] = (float) (my / fit) - dragGrabY - baseY0;
@@ -1108,6 +1209,7 @@ public class BapeHackScreen extends Screen {
 
     @Override
     public boolean mouseReleased(double mx, double my, int button) {
+        dragLogo = false;
         dragCat = -1;
         dragKind = 0;
         dragHit = null;
