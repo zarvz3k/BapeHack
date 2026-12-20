@@ -561,7 +561,29 @@ public class BapeHackScreen extends Screen {
                 h = baseH + (openH - baseH) * a;
             }
 
-                private boolean inLogo(double mx, double my) {
+            panel(c, colX, py, h, CAT[ci], dragCat == ci);
+
+            if (!closing) hits.add(new Hit(colX, py, CW, HEAD, 20, ci, 0));
+
+            for (int k = 0; k < mods.length; k++) {
+                int id = mods[k];
+                boolean sel = hasOpen && id == openMod;
+                float f = hasOpen ? (sel ? 1f : 1f - a) : 1f;
+                float cy = py + HEAD + k * STEP;
+
+                if (sel) cy = cy + ((py + HEAD) - cy) * a;
+                if (f > 0.02f) card(c, colX + 6, cy, CW - 12, id, f, mx, my);
+            }
+
+            if (hasOpen && a > 0.02f) {
+                drawSettings(c, colX + 6, py + HEAD + STEP + 2, CW - 12, openMod, a, mx, my);
+            }
+        }
+
+        mPop(c);
+    }
+
+    private boolean inLogo(double mx, double my) {
         float gsz = LOGO_SIZE * BapeHackClient.logoScale * fit;
         float x = LOGO_MARGIN + logoCurX, y = LOGO_MARGIN + logoCurY;
         return mx >= x - 3 && mx < x + gsz * LOGO_FW + 3 && my >= y - 3 && my < y + gsz * LOGO_FH + 3;
@@ -633,28 +655,6 @@ public class BapeHackScreen extends Screen {
         mTranslate(c, -pvx, -pvy);
         c.drawTexture(RenderLayer::getGuiTextured, LOGO, lx, ly, 0f, 0f, lsz, lsz,
                 1000, 1000, 1000, 1000, (la << 24) | 0xFFFFFF);
-        mPop(c);
-    }
-        
-            panel(c, colX, py, h, CAT[ci], dragCat == ci);
-
-            if (!closing) hits.add(new Hit(colX, py, CW, HEAD, 20, ci, 0));
-
-            for (int k = 0; k < mods.length; k++) {
-                int id = mods[k];
-                boolean sel = hasOpen && id == openMod;
-                float f = hasOpen ? (sel ? 1f : 1f - a) : 1f;
-                float cy = py + HEAD + k * STEP;
-
-                if (sel) cy = cy + ((py + HEAD) - cy) * a;
-                if (f > 0.02f) card(c, colX + 6, cy, CW - 12, id, f, mx, my);
-            }
-
-            if (hasOpen && a > 0.02f) {
-                drawSettings(c, colX + 6, py + HEAD + STEP + 2, CW - 12, openMod, a, mx, my);
-            }
-        }
-
         mPop(c);
     }
 
