@@ -151,7 +151,7 @@ public class BapeHackClient implements ClientModInitializer {
     public static boolean logoEnabled = true;
     public static boolean logoAnim = true;
     public static float logoScale = 1f;
-    public static float logoX = 0f, logoY = 0f;
+    public static float logoX = Float.NaN, logoY = 0f;
 
     public static boolean autoZmiankaEnabled = false;
     public static int zmiankaMode = 0;
@@ -1724,6 +1724,7 @@ private static void renderPearlMarkers(DrawContext ctx) {
             logoScale = Math.max(0.5f, Math.min(2f, Float.parseFloat(p.getProperty("logoScale", "1").trim())));
             logoX = Float.parseFloat(p.getProperty("logoX", "0").trim());
             logoY = Float.parseFloat(p.getProperty("logoY", "0").trim());
+            if (logoX == 0f && logoY == 0f) logoX = Float.NaN;
         } catch (NumberFormatException ignored) {
         }
 
