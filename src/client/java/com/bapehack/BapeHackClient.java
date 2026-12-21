@@ -85,12 +85,12 @@ public class BapeHackClient implements ClientModInitializer {
     public static final String[] MODULE_NAMES = {
             "HideEntity", "AntySteal", "NameProtect", "SwingThrough",
             "AutoDripstone", "AntyKostka", "PearlTracker", "ArmorHover", "ClickGui", "AutoZmianka",
-            "BetterPainting", "PlaceThrough"
+            "BetterPainting", "PlaceThrough", "Spammer"
     };
     public static final int[] binds = {
-            -1, -1, -1, -1, -1, -1, -1, -1, GLFW.GLFW_KEY_RIGHT_CONTROL, -1, -1, -1
+            -1, -1, -1, -1, -1, -1, -1, -1, GLFW.GLFW_KEY_RIGHT_CONTROL, -1, -1, -1, -1
     };
-    private static final boolean[] prevDown = new boolean[12];
+    private static final boolean[] prevDown = new boolean[13];
     private static boolean prevMenuDown = false;
 
     public static boolean hideEntityEnabled = false;
@@ -193,6 +193,12 @@ public class BapeHackClient implements ClientModInitializer {
     public static boolean betterPaintingEnabled = false;
     public static boolean placeThroughEnabled = false;
 
+    public static boolean spammerEnabled = false;
+    public static int spammerInterval = 3;
+    public static final List<String> spammerMessages = new ArrayList<>(List.of(""));
+    private static int spammerTicks = 0;
+    private static int spammerIdx = 0;
+
     private static final long NOTICE_HOLD_MS = 500;
     private static final long NOTICE_FADE_MS = 500;
 
@@ -247,6 +253,7 @@ public class BapeHackClient implements ClientModInitializer {
             antyKostkaTick(client);
             pearlTick(client);
             autoZmiankaTick(client);
+            spammerTick(client);
         });
 
         ScreenEvents.AFTER_INIT.register((client, screen, w, h) -> {
@@ -1232,6 +1239,36 @@ private static void renderPearlMarkers(DrawContext ctx) {
         return true;
     }
 
+    private static void spammerTick(MinecraftClient client) {
+        ClientPlayerEntity p = client.player;
+
+        if (!spammerEnabled || p == null || p.networkHandler == null) {
+            spammerTicks = 0;
+            return;
+        }
+
+        if (++spammerTicks < spammerInterval * 20) return;
+
+        spammerTicks = 0;
+
+        int n = spammerMessages.size();
+        if (n == 0) return;
+
+        for (int k = 0; k < n; k++) {
+            int i = (spammerIdx + k) % n;
+            String m = spammerMessages.get(i).trim();
+
+            if (m.isEmpty()) continue;
+
+            spammerIdx = (i + 1) % n;
+
+            if (m.startsWith("/")) p.networkHandler.sendChatCommand(m.substring(1));
+            else p.networkHandler.sendChatMessage(m);
+
+            return;
+        }
+    }
+
     public static boolean isEnabled(int id) {
         return switch (id) {
             case 0 -> hideEntityEnabled;
@@ -1245,6 +1282,7 @@ private static void renderPearlMarkers(DrawContext ctx) {
             case 9 -> autoZmiankaEnabled;
             case 10 -> betterPaintingEnabled;
             case 11 -> placeThroughEnabled;
+            case 12 -> spammerEnabled;
             default -> false;
         };
     }
@@ -1264,6 +1302,7 @@ private static void renderPearlMarkers(DrawContext ctx) {
             case 9 -> autoZmiankaEnabled = now;
             case 10 -> betterPaintingEnabled = now;
             case 11 -> placeThroughEnabled = now;
+            case 12 -> { spammerEnabled = now; spammerTicks = 0; }
             default -> {
                 return;
             }
@@ -1448,6 +1487,14 @@ private static void renderPearlMarkers(DrawContext ctx) {
         p.setProperty("placeThroughEnabled", String.valueOf(placeThroughEnabled));
         p.setProperty("dripDelayDefault", String.valueOf(dripDelayDefault));
 
+        p.setProperty("spammerEnabled", String.valueOf(spammerEnabled));
+        p.setProperty("spammerInterval", String.valueOf(spammerInterval));
+        p.setProperty("spammerCount", String.valueOf(spammerMessages.size()));
+
+        for (int i = 0; i < spammerMessages.size(); i++) {
+            p.setProperty("spammerMsg" + i, spammerMessages.get(i));
+        }
+
         p.setProperty("autoZmiankaEnabled", String.valueOf(autoZmiankaEnabled));
         p.setProperty("zmiankaMode", String.valueOf(zmiankaMode));
         p.setProperty("zmiankaPercent", String.valueOf(zmiankaPercent));
@@ -1581,6 +1628,22 @@ private static void renderPearlMarkers(DrawContext ctx) {
 
         betterPaintingEnabled = Boolean.parseBoolean(p.getProperty("betterPaintingEnabled", "false").trim());
         placeThroughEnabled = Boolean.parseBoolean(p.getProperty("placeThroughEnabled", "false").trim());
+
+        spammerEnabled = Boolean.parseBoolean(p.getProperty("spammerEnabled", "false").trim());
+
+        try {
+            spammerInterval = Math.max(1, Math.min(10, Integer.parseInt(p.getProperty("spammerInterval", "3").trim())));
+
+            int cnt = Math.max(1, Math.min(5, Integer.parseInt(p.getProperty("spammerCount", "1").trim())));
+
+            spammerMessages.clear();
+
+            for (int i = 0; i < cnt; i++) {
+                spammerMessages.add(p.getProperty("spammerMsg" + i, ""));
+            }
+        } catch (NumberFormatException ignored) {
+            if (spammerMessages.isEmpty()) spammerMessages.add("");
+        }
 
         autoZmiankaEnabled = Boolean.parseBoolean(
                 p.getProperty("autoZmiankaEnabled", "false").trim()
