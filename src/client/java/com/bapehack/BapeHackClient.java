@@ -13,6 +13,11 @@ import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
+import net.minecraft.block.BedBlock;
+import net.minecraft.block.ButtonBlock;
+import net.minecraft.block.DoorBlock;
+import net.minecraft.block.FenceGateBlock;
+import net.minecraft.block.LeverBlock;
 import net.minecraft.block.DecoratedPotBlock;
 import net.minecraft.block.TrapdoorBlock;
 import net.minecraft.block.enums.BlockHalf;
@@ -34,11 +39,15 @@ import net.minecraft.entity.Entity;
 import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.decoration.ItemFrameEntity;
 import net.minecraft.entity.decoration.painting.PaintingEntity;
+import net.minecraft.entity.decoration.painting.PaintingVariant;
 import net.minecraft.entity.projectile.thrown.EnderPearlEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.network.packet.c2s.play.PlayerMoveC2SPacket;
+import net.minecraft.registry.RegistryKeys;
+import net.minecraft.registry.entry.RegistryEntry;
 import net.minecraft.registry.tag.FluidTags;
+import net.minecraft.registry.tag.PaintingVariantTags;
 import net.minecraft.registry.tag.ItemTags;
 import net.minecraft.screen.PlayerScreenHandler;
 import net.minecraft.screen.ScreenHandler;
@@ -56,6 +65,7 @@ import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.RotationAxis;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.RaycastContext;
+import net.minecraft.world.World;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
@@ -84,12 +94,13 @@ public class BapeHackClient implements ClientModInitializer {
 
     public static final String[] MODULE_NAMES = {
             "HideEntity", "AntySteal", "NameProtect", "SwingThrough",
-            "AutoDripstone", "AntyKostka", "PearlTracker", "ArmorHover", "ClickGui", "AutoZmianka"
+            "AutoDripstone", "AntyKostka", "PearlTracker", "ArmorHover", "ClickGui", "AutoZmianka",
+            "BetterPainting"
     };
     public static final int[] binds = {
-            -1, -1, -1, -1, -1, -1, -1, -1, GLFW.GLFW_KEY_RIGHT_CONTROL, -1
+            -1, -1, -1, -1, -1, -1, -1, -1, GLFW.GLFW_KEY_RIGHT_CONTROL, -1, -1
     };
-    private static final boolean[] prevDown = new boolean[10];
+    private static final boolean[] prevDown = new boolean[11];
     private static boolean prevMenuDown = false;
 
     public static boolean hideEntityEnabled = false;
@@ -189,6 +200,8 @@ public class BapeHackClient implements ClientModInitializer {
 
     public static boolean armorHoverEnabled = false;
 
+    public static boolean betterPaintingEnabled = false;
+
     private static final long NOTICE_HOLD_MS = 500;
     private static final long NOTICE_FADE_MS = 500;
 
@@ -282,6 +295,22 @@ public class BapeHackClient implements ClientModInitializer {
 
             if (world.getBlockState(hit.getBlockPos()).getBlock() instanceof DecoratedPotBlock
                     && !player.getStackInHand(hand).isEmpty()) {
+                return ActionResult.FAIL;
+            }
+
+            return ActionResult.PASS;
+        });
+
+        UseBlockCallback.EVENT.register((player, world, hand, hit) -> {
+            if (!betterPaintingEnabled || !world.isClient()) return ActionResult.PASS;
+            if (!player.getStackInHand(hand).isOf(Items.PAINTING)) return ActionResult.PASS;
+
+            BlockPos cp = hit.getBlockPos();
+
+            if (!player.isSneaking() && paintingBlockUses(world, cp)) return ActionResult.PASS;
+
+            if (paintingTooBig(world, cp, hit.getSide())) {
+                player.sendMessage(Text.literal("§b[BetterPainting] §cObraz inny niz 1x1 / 1x2 - anulowano"), true);
                 return ActionResult.FAIL;
             }
 
@@ -1239,6 +1268,7 @@ private static void renderPearlMarkers(DrawContext ctx) {
             case 6 -> pearlTrackerEnabled;
             case 7 -> armorHoverEnabled;
             case 9 -> autoZmiankaEnabled;
+            case 10 -> betterPaintingEnabled;
             default -> false;
         };
     }
@@ -1256,6 +1286,7 @@ private static void renderPearlMarkers(DrawContext ctx) {
             case 6 -> pearlTrackerEnabled = now;
             case 7 -> armorHoverEnabled = now;
             case 9 -> autoZmiankaEnabled = now;
+            case 10 -> betterPaintingEnabled = now;
             default -> {
                 return;
             }
@@ -1323,6 +1354,60 @@ private static void renderPearlMarkers(DrawContext ctx) {
         }
     }
 
+    private static boolean holdsPainting() {
+        MinecraftClient mc = MinecraftClient.getInstance();
+
+        return mc.player != null
+                && (mc.player.getMainHandStack().isOf(Items.PAINTING)
+                || mc.player.getOffHandStack().isOf(Items.PAINTING));
+    }
+
+    // Bloki, które przy zwykłym kliknięciu robią coś własnego.
+    private static boolean paintingBlockUses(World world, BlockPos pos) {
+        BlockState s = world.getBlockState(pos);
+
+        return s.createScreenHandlerFactory(world, pos) != null
+                || s.getBlock() instanceof DoorBlock
+                || s.getBlock() instanceof TrapdoorBlock
+                || s.getBlock() instanceof FenceGateBlock
+                || s.getBlock() instanceof ButtonBlock
+                || s.getBlock() instanceof LeverBlock
+                || s.getBlock() instanceof BedBlock;
+    }
+
+    private static boolean paintingAllowed(RegistryEntry<PaintingVariant> v) {
+        PaintingVariant pv = v.value();
+        return pv.width() == 1 && (pv.height() == 1 || pv.height() == 2);
+    }
+
+    // Serwer wybiera największy pasujący obraz; blokujemy, jeśli którykolwiek z największych jest niedozwolony.
+    private static boolean paintingTooBig(World world, BlockPos clicked, Direction side) {
+        if (side.getAxis().isVertical()) return false;
+
+        BlockPos pos = clicked.offset(side);
+        List<RegistryEntry<PaintingVariant>> fit = new ArrayList<>();
+
+        for (RegistryEntry<PaintingVariant> v : world.getRegistryManager()
+                .getOrThrow(RegistryKeys.PAINTING_VARIANT)
+                .iterateEntries(PaintingVariantTags.PLACEABLE)) {
+            if (new PaintingEntity(world, pos, side, v).canStayAttached()) fit.add(v);
+        }
+
+        if (fit.isEmpty()) return false;
+
+        int max = 0;
+
+        for (RegistryEntry<PaintingVariant> v : fit) {
+            max = Math.max(max, v.value().width() * v.value().height());
+        }
+
+        for (RegistryEntry<PaintingVariant> v : fit) {
+            if (v.value().width() * v.value().height() == max && !paintingAllowed(v)) return true;
+        }
+
+        return false;
+    }
+
     private static boolean holdsWeapon() {
         MinecraftClient mc = MinecraftClient.getInstance();
 
@@ -1333,12 +1418,17 @@ private static void renderPearlMarkers(DrawContext ctx) {
 
     public static void updateSwingScan() {
         swingScan = (swingThroughEnabled && holdsWeapon())
-                || (hideEntityEnabled && hideBanners);
+                || (hideEntityEnabled && hideBanners)
+                || (betterPaintingEnabled && holdsPainting());
     }
 
     public static boolean isSwingBlock(BlockState s) {
         if (hideEntityEnabled && hideBanners
                 && s.getBlock() instanceof net.minecraft.block.AbstractBannerBlock) {
+            return true;
+        }
+
+        if (betterPaintingEnabled && holdsPainting() && s.isOf(Blocks.COBWEB)) {
             return true;
         }
 
@@ -1408,6 +1498,7 @@ private static void renderPearlMarkers(DrawContext ctx) {
         p.setProperty("pearlMarkers", String.valueOf(pearlMarkers));
 
         p.setProperty("armorHoverEnabled", String.valueOf(armorHoverEnabled));
+        p.setProperty("betterPaintingEnabled", String.valueOf(betterPaintingEnabled));
         p.setProperty("dripDelayDefault", String.valueOf(dripDelayDefault));
 
         p.setProperty("autoZmiankaEnabled", String.valueOf(autoZmiankaEnabled));
@@ -1540,6 +1631,8 @@ private static void renderPearlMarkers(DrawContext ctx) {
         armorHoverEnabled = Boolean.parseBoolean(
                 p.getProperty("armorHoverEnabled", "false").trim()
         );
+
+        betterPaintingEnabled = Boolean.parseBoolean(p.getProperty("betterPaintingEnabled", "false").trim());
 
         autoZmiankaEnabled = Boolean.parseBoolean(
                 p.getProperty("autoZmiankaEnabled", "false").trim()
