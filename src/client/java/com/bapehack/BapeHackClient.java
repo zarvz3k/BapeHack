@@ -873,64 +873,64 @@ public class BapeHackClient implements ClientModInitializer {
         t.tang = tg;
     }
 
-    private static void pearlTick(MinecraftClient client) {
-        if (!pearlTrackerEnabled || client.world == null) {
-            activeTrails.clear();
-            allTrails.clear();
-            return;
-        }
+private static void pearlTick(MinecraftClient client) {
+    if (!pearlTrackerEnabled || client.world == null) {
+        activeTrails.clear();
+        allTrails.clear();
+        return;
+    }
 
-        ClientWorld world = client.world;
-        long now = Util.getMeasuringTimeMs();
+    ClientWorld world = client.world;
+    long now = Util.getMeasuringTimeMs();
 
-        allTrails.removeIf(tr -> now > tr.expire);
+    allTrails.removeIf(tr -> now > tr.expire);
 
-        Set<Integer> seen = new HashSet<>();
+    Set<Integer> seen = new HashSet<>();
 
-        for (Entity e : world.getEntities()) {
-            if (!(e instanceof EnderPearlEntity pearl) || pearl.getOwner() == client.player) continue;
+    for (Entity e : world.getEntities()) {
+        if (!(e instanceof EnderPearlEntity pearl) || pearl.getOwner() == client.player) continue;
 
-            int id = e.getId();
-            Vec3d pos = e.getPos();
-            Trail t = activeTrails.get(id);
+        int id = e.getId();
+        Vec3d pos = e.getPos();
+        Trail t = activeTrails.get(id);
 
-            seen.add(id);
+        seen.add(id);
 
-            if (t == null) {
-                t = new Trail();
-                t.origin = pos;
-                t.flown.add(pos);
-                pearlSim(t, world, e, pos, e.getVelocity());
-                activeTrails.put(id, t);
-                allTrails.add(t);
-                continue;
-            }
-
-            t.idx++;
-
-            Vec3d expected = t.idx - 1 < t.future.size() ? t.future.get(t.idx - 1) : null;
-
+        if (t == null) {
+            t = new Trail();
+            t.origin = pos;
             t.flown.add(pos);
-            t.dirty = true;
-
-            if (expected == null || expected.squaredDistanceTo(pos) > 2.25) {
-                pearlSim(t, world, e, pos, e.getVelocity());
-                t.idx = 0;
-            }
+            pearlSim(t, world, e, pos, e.getVelocity());
+            activeTrails.put(id, t);
+            allTrails.add(t);
+            continue;
         }
 
-        Iterator> it = activeTrails.entrySet().iterator();
+        t.idx++;
 
-        while (it.hasNext()) {
-            Map.Entry<Integer, Trail> en = it.next();
+        Vec3d expected = t.idx - 1 < t.future.size() ? t.future.get(t.idx - 1) : null;
 
-            if (seen.contains(en.getKey())) continue;
+        t.flown.add(pos);
+        t.dirty = true;
 
-            Trail t = en.getValue();
-            t.expire = now + Math.max(0, t.future.size() - t.idx) * 50L + (long) (pearlDuration * 1000L);
-            it.remove();
+        if (expected == null || expected.squaredDistanceTo(pos) > 2.25) {
+            pearlSim(t, world, e, pos, e.getVelocity());
+            t.idx = 0;
         }
     }
+
+    Iterator<Map.Entry<Integer, Trail>> it = activeTrails.entrySet().iterator();
+
+    while (it.hasNext()) {
+        Map.Entry<Integer, Trail> en = it.next();
+
+        if (seen.contains(en.getKey())) continue;
+
+        Trail t = en.getValue();
+        t.expire = now + Math.max(0, t.future.size() - t.idx) * 50L + (long) (pearlDuration * 1000L);
+        it.remove();
+    }
+}
 
     private static float pearlFade(Trail t, long now) {
         if (t.expire == Long.MAX_VALUE) return 1f;
