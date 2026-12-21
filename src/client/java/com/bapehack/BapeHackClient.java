@@ -2,11 +2,11 @@ package com.bapehack;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.fabricmc.loader.api.FabricLoader;
@@ -154,7 +154,6 @@ public class BapeHackClient implements ClientModInitializer {
     public static float logoX = Float.NaN, logoY = 0f;
 
     public static boolean autoZmiankaEnabled = false;
-    public static int zmiankaMode = 0;
     public static int zmiankaPercent = 0;
     public static int zmiankaRate = 20;
     private static long zmLastClick = 0;
@@ -163,20 +162,18 @@ public class BapeHackClient implements ClientModInitializer {
 
     private static final long ZM_TIMEOUT_MS = 2500;
 
+    public static int zmSelSlot = -1;
+    public static int zmSelCount = -1;
+    public static boolean zmPicking = false;
+
     private static final Pattern ZM_BONUS = Pattern.compile(
-            "dodatkowe\\s+obra[\\u017cz]enia\\s*:?\\s*([+\\-\\u2212\\u2013]?)\\s*(\\d+(?:[.,]\\d+)?)\\s*%");
+            "obra[\\u017cz]enia\\s*:?\\s*[+\\-\\u2212\\u2013]?\\s*(\\d+(?:[.,]\\d+)?)\\s*%");
+    private static final Pattern ZM_ANY = Pattern.compile("(\\d+(?:[.,]\\d+)?)\\s*%");
 
     private static ZmState zmState = ZmState.IDLE;
     private static int zmSlotId = -1;
     private static long zmSince = 0;
     private static ItemStack zmClickedRef = null;
-    private static int zmChatSerial = 0;
-    private static int zmSentSerial = 0;
-    private static double zmChatValue = Double.NaN;
-
-    private static ItemStack zmParsedRef = null;
-    private static boolean zmParsedTarget = false;
-    private static double zmParsedValue = Double.NaN;
 
     private static final class Trail {
         final List<Vec3d> flown = new ArrayList<>();
@@ -266,14 +263,18 @@ public class BapeHackClient implements ClientModInitializer {
             autoDripstoneTick(client);
             antyKostkaTick(client);
             pearlTick(client);
-            autoZmiankaTick(client);
             spammerTick(client);
         });
 
         ScreenEvents.AFTER_INIT.register((client, screen, w, h) -> {
-            if (screen instanceof HandledScreen<?>) {
-                ScreenEvents.afterRender(screen).register(
-                        (s, ctx, mx, my, d) -> autoZmiankaTick(client)
+            if (screen instanceof HandledScreen<?> hs) {
+                ScreenEvents.afterRender(screen).register((s, ctx, mx, my, d) -> {
+                    zmPickOverlay(hs, ctx, mx, my);
+                    autoZmiankaTick(client);
+                });
+
+                ScreenMouseEvents.allowMouseClick(screen).register(
+                        (s, mx, my, button) -> !zmPickClick(client, hs, mx, my, button)
                 );
             }
         });
@@ -284,10 +285,6 @@ public class BapeHackClient implements ClientModInitializer {
             if (client.currentScreen == screen) client.setScreen(null);
                 });
             }
-        });
-
-        ClientReceiveMessageEvents.GAME.register((msg, overlay) -> {
-            if (!overlay) autoZmiankaChat(msg);
         });
 
         HudRenderCallback.EVENT.register((ctx, tickCounter) -> {
@@ -337,76 +334,71 @@ public class BapeHackClient implements ClientModInitializer {
 
     }
 
-    private static double zmParseBonus(String lower) {
-        if (lower.indexOf('%') < 0) return Double.NaN;
+    public static int zmPickState() {
+        return zmPicking ? 2 : (zmSelSlot >= 0 ? 1 : 0);
+    }
 
-        Matcher m = ZM_BONUS.matcher(lower);
-        if (!m.find()) return Double.NaN;
+    public static void zmTogglePick() {
+        zmPicking = !zmPicking;
+        zmReset();
 
+        MinecraftClient mc = MinecraftClient.getInstance();
+
+        if (zmPicking && mc.player != null) {
+            mc.player.sendMessage(Text.literal("§b[AutoZmianka] §fOtworz menu zmianki i kliknij LPM przedmiot do klikania"), true);
+        }
+    }
+
+    private static double zmNum(String s) {
         try {
-            double v = Double.parseDouble(m.group(2).replace(',', '.'));
-            return m.group(1).isEmpty() || m.group(1).equals("+") ? v : -v;
+            return Double.parseDouble(s.replace(',', '.'));
         } catch (NumberFormatException e) {
             return Double.NaN;
         }
     }
 
-    private static boolean zmSatisfied(double v, double req) {
-        return !Double.isNaN(v) && v >= 0 && v >= req;
-    }
-
-    private static boolean zmInspect(ItemStack st) {
-        if (st.isEmpty()) return false;
-        if (st == zmParsedRef) return zmParsedTarget;
-
-        zmParsedRef = st;
-        zmParsedTarget = false;
-        zmParsedValue = Double.NaN;
-
-        boolean zmianka = st.getName().getString().toLowerCase(Locale.ROOT).contains("zaczaruj przedmiot");
-
+    private static double zmReadBonus(ItemStack st) {
         LoreComponent lore = st.get(DataComponentTypes.LORE);
 
-        if (lore != null) {
-            for (Text line : lore.lines()) {
-                String l = line.getString().toLowerCase(Locale.ROOT);
+        if (lore == null) return Double.NaN;
 
-                if (l.contains("kliknij aby zaczarowa")) zmianka = true;
+        double fallback = Double.NaN;
 
-                if (Double.isNaN(zmParsedValue)) zmParsedValue = zmParseBonus(l);
+        for (Text line : lore.lines()) {
+            String l = line.getString().toLowerCase(Locale.ROOT);
+            Matcher m = ZM_BONUS.matcher(l);
+
+            if (m.find()) return zmNum(m.group(1));
+
+            if (Double.isNaN(fallback)) {
+                Matcher a = ZM_ANY.matcher(l);
+                if (a.find()) fallback = zmNum(a.group(1));
             }
         }
 
-        zmParsedTarget = zmianka && !Double.isNaN(zmParsedValue);
-        return zmParsedTarget;
+        return fallback;
     }
 
-    private static void autoZmiankaChat(Text msg) {
-        if (zmState != ZmState.WAIT || zmiankaMode != 1) return;
-
-        double v = zmParseBonus(msg.getString().toLowerCase(Locale.ROOT));
-        if (Double.isNaN(v)) return;
-
-        zmChatValue = v;
-        zmChatSerial++;
+    private static boolean zmSatisfied(double v, double req) {
+        return !Double.isNaN(v) && Math.abs(v) >= req;
     }
 
-    private static Slot zmFocused(MinecraftClient mc, HandledScreen<?> hs) {
+    private static int[] zmOrigin(HandledScreen<?> hs) {
         int bgH = hs instanceof GenericContainerScreen g
                 ? 114 + g.getScreenHandler().getRows() * 18
                 : 166;
 
-        int left = (hs.width - 176) / 2;
-        int top = (hs.height - bgH) / 2;
+        return new int[]{(hs.width - 176) / 2, (hs.height - bgH) / 2};
+    }
 
-        double mx = mc.mouse.getX() * hs.width / (double) mc.getWindow().getWidth();
-        double my = mc.mouse.getY() * hs.height / (double) mc.getWindow().getHeight();
+    private static Slot zmSlotAt(HandledScreen<?> hs, double mx, double my) {
+        int[] o = zmOrigin(hs);
 
         for (Slot s : hs.getScreenHandler().slots) {
             if (!s.isEnabled()) continue;
 
-            if (mx >= left + s.x - 1 && mx < left + s.x + 17
-                    && my >= top + s.y - 1 && my < top + s.y + 17) {
+            if (mx >= o[0] + s.x - 1 && mx < o[0] + s.x + 17
+                    && my >= o[1] + s.y - 1 && my < o[1] + s.y + 17) {
                 return s;
             }
         }
@@ -414,11 +406,145 @@ public class BapeHackClient implements ClientModInitializer {
         return null;
     }
 
+    private static Slot zmFocused(MinecraftClient mc, HandledScreen<?> hs) {
+        double mx = mc.mouse.getX() * hs.width / (double) mc.getWindow().getWidth();
+        double my = mc.mouse.getY() * hs.height / (double) mc.getWindow().getHeight();
+
+        return zmSlotAt(hs, mx, my);
+    }
+
+    private static void zmPickOverlay(HandledScreen<?> hs, DrawContext ctx, int mx, int my) {
+        if (!zmPicking) return;
+
+        Slot s = zmSlotAt(hs, mx, my);
+
+        if (s == null) return;
+
+        int[] o = zmOrigin(hs);
+
+        ctx.fill(o[0] + s.x, o[1] + s.y, o[0] + s.x + 16, o[1] + s.y + 16, 0x7055FF55);
+    }
+
+    private static boolean zmPickClick(MinecraftClient mc, HandledScreen<?> hs, double mx, double my, int button) {
+        if (!zmPicking || button != 0) return false;
+
+        Slot s = zmSlotAt(hs, mx, my);
+
+        if (s == null) return false;
+
+        zmSelSlot = s.id;
+        zmSelCount = hs.getScreenHandler().slots.size();
+        zmPicking = false;
+        zmReset();
+        saveConfig();
+
+        if (mc.player != null) {
+            mc.player.sendMessage(Text.literal("§b[AutoZmianka] §fUstawiono przedmiot"), true);
+            mc.player.closeHandledScreen();
+        }
+
+        return true;
+    }
+
+    private static void autoZmiankaTick(MinecraftClient mc) {
+        ClientPlayerEntity p = mc.player;
+
+        if (!autoZmiankaEnabled || zmPicking || zmSelSlot < 0 || p == null || mc.interactionManager == null
+                || !(mc.currentScreen instanceof HandledScreen<?> hs)) {
+            if (zmState != ZmState.IDLE) zmReset();
+            return;
+        }
+
+        ScreenHandler h = hs.getScreenHandler();
+
+        if (h != p.currentScreenHandler || h.slots.size() != zmSelCount || zmSelSlot >= h.slots.size()) {
+            zmReset();
+            return;
+        }
+
+        Slot target = h.slots.get(zmSelSlot);
+
+        if (zmFocused(mc, hs) != target) {
+            zmReset();
+            return;
+        }
+
+        long now = Util.getMeasuringTimeMs();
+        double req = zmiankaPercent;
+
+        if (zmState == ZmState.IDLE) {
+            ItemStack st = target.getStack();
+
+            if (st.isEmpty()) return;
+
+            double v = zmReadBonus(st);
+
+            if (Double.isNaN(v)) return;
+
+            zmSlotId = target.id;
+
+            if (zmSatisfied(v, req)) {
+                zmFinish(p, v);
+                return;
+            }
+
+            zmState = ZmState.READY;
+            zmSince = now;
+        }
+
+        if (zmState == ZmState.DONE) return;
+
+        if (zmState == ZmState.WAIT) {
+            ItemStack st = target.getStack();
+
+            if (st.isEmpty() || st == zmClickedRef) {
+                if (now - zmSince > ZM_TIMEOUT_MS) zmTimeout(p);
+                return;
+            }
+
+            double v = zmReadBonus(st);
+
+            if (Double.isNaN(v)) {
+                zmReset();
+                return;
+            }
+
+            if (zmSatisfied(v, req)) {
+                zmFinish(p, v);
+                return;
+            }
+
+            zmState = ZmState.READY;
+            zmSince = now;
+        }
+
+        ItemStack st = target.getStack();
+
+        if (st.isEmpty() || !h.getCursorStack().isEmpty()) {
+            if (now - zmSince > ZM_TIMEOUT_MS) zmTimeout(p);
+            return;
+        }
+
+        if (Double.isNaN(zmReadBonus(st))) {
+            zmReset();
+            return;
+        }
+
+        if (now - zmLastClick < 1000L / Math.max(1, zmiankaRate)) return;
+        zmLastClick = now;
+
+        zmClickedRef = st;
+
+        mc.interactionManager.clickSlot(h.syncId, target.id, 0, SlotActionType.PICKUP, p);
+
+        zmState = ZmState.WAIT;
+        zmSince = now;
+    }
+
     private static void zmReset() {
         zmState = ZmState.IDLE;
         zmSlotId = -1;
         zmClickedRef = null;
-        zmChatValue = Double.NaN;
     }
 
     private static String zmTrim(double v) {
@@ -433,109 +559,6 @@ public class BapeHackClient implements ClientModInitializer {
     private static void zmTimeout(ClientPlayerEntity p) {
         zmState = ZmState.DONE;
         p.sendMessage(Text.literal("§b[AutoZmianka] §cBrak odpowiedzi serwera - zatrzymano"), true);
-    }
-
-    private static void autoZmiankaTick(MinecraftClient mc) {
-        ClientPlayerEntity p = mc.player;
-
-        if (!autoZmiankaEnabled || p == null || mc.interactionManager == null
-                || !(mc.currentScreen instanceof HandledScreen<?> hs)) {
-            if (zmState != ZmState.IDLE) zmReset();
-            return;
-        }
-
-        ScreenHandler h = hs.getScreenHandler();
-
-        if (h != p.currentScreenHandler) {
-            zmReset();
-            return;
-        }
-
-        Slot f = zmFocused(mc, hs);
-        long now = Util.getMeasuringTimeMs();
-        double req = zmiankaPercent;
-
-        if (zmState == ZmState.IDLE) {
-            if (f == null || !zmInspect(f.getStack())) return;
-
-            zmSlotId = f.id;
-
-            if (zmSatisfied(zmParsedValue, req)) {
-                zmFinish(p, zmParsedValue);
-                return;
-            }
-
-            zmState = ZmState.READY;
-            zmSince = now;
-        } else if (f == null || f.id != zmSlotId) {
-            zmReset();
-            return;
-        }
-
-        if (zmState == ZmState.DONE) return;
-
-        if (zmState == ZmState.WAIT) {
-            boolean got = false;
-
-            if (zmiankaMode == 1) {
-                if (zmChatSerial != zmSentSerial) {
-                    if (zmSatisfied(zmChatValue, req)) {
-                        zmFinish(p, zmChatValue);
-                        return;
-                    }
-
-                    got = true;
-                }
-            } else {
-                ItemStack st = f.getStack();
-
-                if (!st.isEmpty() && st != zmClickedRef) {
-                    if (!zmInspect(st)) {
-                        zmReset();
-                        return;
-                    }
-
-                    if (zmSatisfied(zmParsedValue, req)) {
-                        zmFinish(p, zmParsedValue);
-                        return;
-                    }
-
-                    got = true;
-                }
-            }
-
-            if (!got) {
-                if (now - zmSince > ZM_TIMEOUT_MS) zmTimeout(p);
-                return;
-            }
-
-            zmState = ZmState.READY;
-            zmSince = now;
-        }
-
-        ItemStack st = f.getStack();
-
-        if (st.isEmpty() || !h.getCursorStack().isEmpty()) {
-            if (now - zmSince > ZM_TIMEOUT_MS) zmTimeout(p);
-            return;
-        }
-
-        if (!zmInspect(st)) {
-            zmReset();
-            return;
-        }
-
-        if (now - zmLastClick < 1000L / Math.max(1, zmiankaRate)) return;
-        zmLastClick = now;
-
-        zmClickedRef = st;
-        zmSentSerial = zmChatSerial;
-        zmChatValue = Double.NaN;
-
-        mc.interactionManager.clickSlot(h.syncId, f.id, 0, SlotActionType.PICKUP, p);
-
-        zmState = ZmState.WAIT;
-        zmSince = now;
     }
 
     private static void antyKostkaTick(MinecraftClient client) {
@@ -1545,9 +1568,10 @@ private static void renderPearlMarkers(DrawContext ctx) {
         }
 
         p.setProperty("autoZmiankaEnabled", String.valueOf(autoZmiankaEnabled));
-        p.setProperty("zmiankaMode", String.valueOf(zmiankaMode));
         p.setProperty("zmiankaPercent", String.valueOf(zmiankaPercent));
         p.setProperty("zmiankaRate", String.valueOf(zmiankaRate));
+        p.setProperty("zmSelSlot", String.valueOf(zmSelSlot));
+        p.setProperty("zmSelCount", String.valueOf(zmSelCount));
 
         p.setProperty("logoEnabled", String.valueOf(logoEnabled));
         p.setProperty("logoAnim", String.valueOf(logoAnim));
@@ -1706,14 +1730,10 @@ private static void renderPearlMarkers(DrawContext ctx) {
         );
 
         try {
-            zmiankaMode = Math.max(0, Math.min(1,
-                    Integer.parseInt(p.getProperty("zmiankaMode", "0").trim())));
-
-            zmiankaPercent = Math.max(0, Math.min(60,
-                    Integer.parseInt(p.getProperty("zmiankaPercent", "0").trim())));
-
-            zmiankaRate = Math.max(1, Math.min(20,
-                    Integer.parseInt(p.getProperty("zmiankaRate", "20").trim())));
+            zmiankaPercent = Math.max(0, Math.min(60, Integer.parseInt(p.getProperty("zmiankaPercent", "0").trim())));
+            zmiankaRate = Math.max(1, Math.min(20, Integer.parseInt(p.getProperty("zmiankaRate", "20").trim())));
+            zmSelSlot = Integer.parseInt(p.getProperty("zmSelSlot", "-1").trim());
+            zmSelCount = Integer.parseInt(p.getProperty("zmSelCount", "-1").trim());
         } catch (NumberFormatException ignored) {
         }
 
