@@ -1184,46 +1184,31 @@ private static void pearlMarker(DrawContext ctx, MinecraftClient mc, Vec3d p, fl
     float y = (0.5f - pearlV4.y / aw * 0.5f) * sh;
 
     int margin = 14;
-    int a = Math.max(0, Math.min(255, (int) (255 * fade)));
-    int white = (a << 24) | 0xFFFFFF;
-    String label = (int) dist + "m";
-
-    float ms = markerScale(dist);
+    float scale = markerScale(dist);
     float gs = (float) mc.getWindow().getScaleFactor();
-    MatrixStack ms2 = ctx.getMatrices();
+    MatrixStack stack = ctx.getMatrices();
+
+    stack.push();
+    stack.scale(1f / gs, 1f / gs, 1f);
 
     if (front && x >= margin && x <= sw - margin && y >= margin && y <= sh - margin) {
-        ms2.push();
-        ms2.scale(1f / gs, 1f / gs, 1f);
-        pearlDrawDiamond(ctx, x * gs, y * gs, gs, ms, fade);
-        ms2.pop();
+        pearlDrawDiamond(ctx, x * gs, y * gs, gs, scale, fade);
+    } else {
+        float ddx = x - sw / 2f, ddy = y - sh / 2f;
 
-        ctx.drawCenteredTextWithShadow(mc.textRenderer, label, Math.round(x), Math.round(y - MK_HD * ms - 11f), white);
-        return;
+        if (Math.abs(ddx) < 1.0E-3f && Math.abs(ddy) < 1.0E-3f) ddy = 1f;
+
+        float tx = (sw / 2f - margin) / Math.max(Math.abs(ddx), 1.0E-3f);
+        float ty = (sh / 2f - margin) / Math.max(Math.abs(ddy), 1.0E-3f);
+        float k = Math.min(tx, ty);
+        float ax = sw / 2f + ddx * k, ay = sh / 2f + ddy * k;
+        float len = (float) Math.sqrt(ddx * ddx + ddy * ddy);
+
+        pearlDrawChevron(ctx, ax * gs, ay * gs, ddx / len, ddy / len, gs, scale, fade);
     }
 
-    float ddx = x - sw / 2f, ddy = y - sh / 2f;
-
-    if (Math.abs(ddx) < 1.0E-3f && Math.abs(ddy) < 1.0E-3f) ddy = 1f;
-
-    float tx = (sw / 2f - margin) / Math.max(Math.abs(ddx), 1.0E-3f);
-    float ty = (sh / 2f - margin) / Math.max(Math.abs(ddy), 1.0E-3f);
-    float k = Math.min(tx, ty);
-    float ax = sw / 2f + ddx * k, ay = sh / 2f + ddy * k;
-    float len = (float) Math.sqrt(ddx * ddx + ddy * ddy);
-    float ux = ddx / len, uy = ddy / len;
-
-    ms2.push();
-    ms2.scale(1f / gs, 1f / gs, 1f);
-    pearlDrawChevron(ctx, ax * gs, ay * gs, ux, uy, gs, ms, fade);
-    ms2.pop();
-
-    float lo = 14f + 10f * ms;
-    float lv = 10f + 6f * ms;
-
-    ctx.drawCenteredTextWithShadow(mc.textRenderer, label, Math.round(ax - ux * lo), Math.round(ay - uy * lv) - 4, white);
+    stack.pop();
 }
-
 private static void renderPearlMarkers(DrawContext ctx) {
     if (!pearlTrackerEnabled || !pearlMarkers || allTrails.isEmpty() || pearlCam == null) return;
 
