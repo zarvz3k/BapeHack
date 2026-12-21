@@ -17,7 +17,6 @@ import net.minecraft.block.DecoratedPotBlock;
 import net.minecraft.block.TrapdoorBlock;
 import net.minecraft.block.enums.BlockHalf;
 import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.ingame.GenericContainerScreen;
 import net.minecraft.client.gui.screen.ingame.HandledScreen;
@@ -32,9 +31,7 @@ import net.minecraft.client.world.ClientWorld;
 import net.minecraft.component.DataComponentTypes;
 import net.minecraft.component.type.LoreComponent;
 import net.minecraft.entity.Entity;
-import net.minecraft.entity.player.PlayerInventory;
 import net.minecraft.entity.EquipmentSlot;
-import net.minecraft.entity.ItemEntity;
 import net.minecraft.entity.decoration.ItemFrameEntity;
 import net.minecraft.entity.decoration.painting.PaintingEntity;
 import net.minecraft.entity.projectile.thrown.EnderPearlEntity;
@@ -88,12 +85,12 @@ public class BapeHackClient implements ClientModInitializer {
     public static final String[] MODULE_NAMES = {
             "HideEntity", "AntySteal", "NameProtect", "SwingThrough",
             "AutoDripstone", "AntyKostka", "PearlTracker", "ArmorHover", "ClickGui", "AutoZmianka",
-            "BetterPainting", "PlaceThrough", "ItemPickup"
+            "BetterPainting", "PlaceThrough"
     };
     public static final int[] binds = {
-            -1, -1, -1, -1, -1, -1, -1, -1, GLFW.GLFW_KEY_RIGHT_CONTROL, -1, -1, -1, -1
+            -1, -1, -1, -1, -1, -1, -1, -1, GLFW.GLFW_KEY_RIGHT_CONTROL, -1, -1, -1
     };
-    private static final boolean[] prevDown = new boolean[13];
+    private static final boolean[] prevDown = new boolean[12];
     private static boolean prevMenuDown = false;
 
     public static boolean hideEntityEnabled = false;
@@ -196,11 +193,6 @@ public class BapeHackClient implements ClientModInitializer {
     public static boolean betterPaintingEnabled = false;
     public static boolean placeThroughEnabled = false;
 
-    public static boolean itemPickupEnabled = false;
-    private static boolean itemPickupActive = false;
-    private static final double ITEM_RANGE = 12.0;
-    private static final int ITEM_MAX_AGE = 100;
-
     private static final long NOTICE_HOLD_MS = 500;
     private static final long NOTICE_FADE_MS = 500;
 
@@ -255,7 +247,6 @@ public class BapeHackClient implements ClientModInitializer {
             antyKostkaTick(client);
             pearlTick(client);
             autoZmiankaTick(client);
-            itemPickupTick(client);
         });
 
         ScreenEvents.AFTER_INIT.register((client, screen, w, h) -> {
@@ -1254,7 +1245,6 @@ private static void renderPearlMarkers(DrawContext ctx) {
             case 9 -> autoZmiankaEnabled;
             case 10 -> betterPaintingEnabled;
             case 11 -> placeThroughEnabled;
-            case 12 -> itemPickupEnabled;
             default -> false;
         };
     }
@@ -1274,7 +1264,6 @@ private static void renderPearlMarkers(DrawContext ctx) {
             case 9 -> autoZmiankaEnabled = now;
             case 10 -> betterPaintingEnabled = now;
             case 11 -> placeThroughEnabled = now;
-            case 12 -> itemPickupEnabled = now;
             default -> {
                 return;
             }
@@ -1349,69 +1338,6 @@ private static void renderPearlMarkers(DrawContext ctx) {
                 && (mc.player.getMainHandStack().isOf(Items.PAINTING)
                 || mc.player.getOffHandStack().isOf(Items.PAINTING));
     }
-
-    private static void itemPickupStop() {
-        if (!itemPickupActive) return;
-
-        itemPickupActive = false;
-        MinecraftClient mc = MinecraftClient.getInstance();
-        if (mc.options != null) {
-            mc.options.forwardKey.setPressed(false);
-            mc.options.sprintKey.setPressed(false);
-            mc.options.jumpKey.setPressed(false);
-            KeyBinding.updatePressedStates();
-        }
-    }
-
-    private static void itemPickupTick(MinecraftClient client) {
-        ClientPlayerEntity p = client.player;
-
-        if (!itemPickupEnabled || p == null || client.world == null || client.currentScreen != null
-                || p.isSneaking() || p.hasVehicle() || p.isSpectator()) {
-            itemPickupStop();
-            return;
-        }
-
-        PlayerInventory inv = p.getInventory();
-        ItemEntity best = null;
-        double bestD = Double.MAX_VALUE;
-
-        for (ItemEntity e : client.world.getEntitiesByClass(
-                ItemEntity.class, p.getBoundingBox().expand(ITEM_RANGE), x -> x.age < ITEM_MAX_AGE)) {
-            ItemStack st = e.getStack();
-
-            if (inv.getEmptySlot() < 0 && inv.getOccupiedSlotWithRoomForStack(st) < 0) continue;
-
-            double d = p.squaredDistanceTo(e);
-
-            if (d < bestD) {
-                bestD = d;
-                best = e;
-            }
-        }
-
-        if (best == null) {
-            itemPickupStop();
-            return;
-        }
-
-        double dx = best.getX() - p.getX();
-        double dz = best.getZ() - p.getZ();
-
-        if (dx * dx + dz * dz < 0.09) {
-            itemPickupStop();
-            return;
-        }
-
-        p.setYaw((float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0));
-
-        client.options.forwardKey.setPressed(true);
-        client.options.sprintKey.setPressed(true);
-        client.options.jumpKey.setPressed(p.horizontalCollision && p.isOnGround());
-
-        itemPickupActive = true;
-    }
-
 
     private static boolean isPlaceThroughItem(ItemStack s) {
         return s.isOf(Items.COBWEB) || s.isOf(Items.WATER_BUCKET) || s.isOf(Items.LAVA_BUCKET);
@@ -1520,7 +1446,6 @@ private static void renderPearlMarkers(DrawContext ctx) {
         p.setProperty("armorHoverEnabled", String.valueOf(armorHoverEnabled));
         p.setProperty("betterPaintingEnabled", String.valueOf(betterPaintingEnabled));
         p.setProperty("placeThroughEnabled", String.valueOf(placeThroughEnabled));
-        p.setProperty("itemPickupEnabled", String.valueOf(itemPickupEnabled));
         p.setProperty("dripDelayDefault", String.valueOf(dripDelayDefault));
 
         p.setProperty("autoZmiankaEnabled", String.valueOf(autoZmiankaEnabled));
@@ -1656,7 +1581,6 @@ private static void renderPearlMarkers(DrawContext ctx) {
 
         betterPaintingEnabled = Boolean.parseBoolean(p.getProperty("betterPaintingEnabled", "false").trim());
         placeThroughEnabled = Boolean.parseBoolean(p.getProperty("placeThroughEnabled", "false").trim());
-        itemPickupEnabled = Boolean.parseBoolean(p.getProperty("itemPickupEnabled", "false").trim());
 
         autoZmiankaEnabled = Boolean.parseBoolean(
                 p.getProperty("autoZmiankaEnabled", "false").trim()
