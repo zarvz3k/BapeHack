@@ -28,8 +28,8 @@ import java.util.function.Supplier;
 public class BapeHackScreen extends Screen {
 
     private static final String[] CAT = {"PvP", "Visual", "Utility"};
-    private static final int[][] CATMODS = {{3, 4, 5, 11}, {0, 6, 8}, {2, 7, 1, 9, 10, 12}};
-    private static final int N = 13;
+    private static final int[][] CATMODS = {{3, 4, 5, 11}, {0, 6, 8}, {2, 7, 1, 9, 10, 12, 13}};
+    private static final int N = 14;
     private static final float MSG_HEAD = 20f, MSG_ROW = 24f, MSG_BOX = 20f;
 
     private static final float CW = 150f, GAP = 10f, HEAD = 30f, CARD_H = 22f, STEP = 26f;
@@ -54,6 +54,7 @@ public class BapeHackScreen extends Screen {
     private static final class Setting {
         int type;
         String label;
+        List<Setting> kids; boolean gexp; float gopen;
         Supplier<List<String>> gl; int maxItems;
         float[] ra = new float[8];
         int remIdx = -1;
@@ -67,6 +68,9 @@ public class BapeHackScreen extends Screen {
         int dec = 1; String suf = "";
         String[] opts; IntSupplier gi; IntConsumer si; boolean open; float expand;
 
+        static Setting group(String l, Setting... kids) {
+            Setting x = new Setting(); x.type = 6; x.label = l; x.kids = Arrays.asList(kids); return x;
+        }
         static Setting check(String l, BooleanSupplier g, Consumer<Boolean> s) {
             Setting x = new Setting(); x.type = 0; x.label = l; x.gb = g; x.sb = s; x.anim = g.getAsBoolean() ? 1f : 0f; return x;
         }
@@ -163,10 +167,21 @@ public class BapeHackScreen extends Screen {
         }
 
         List<Setting> he = settings.get(0);
-        he.add(Setting.check("Ukryj Wagony", () -> BapeHackClient.hideMinecarts, v -> BapeHackClient.hideMinecarts = v));
-        he.add(Setting.check("Bez kolizji wagonów", () -> BapeHackClient.noMinecartHit, v -> BapeHackClient.noMinecartHit = v));
-        he.add(Setting.check("Ukryj Banery", () -> BapeHackClient.hideBanners, v -> BapeHackClient.hideBanners = v));
-        he.add(Setting.check("Ukryj Obrazy", () -> BapeHackClient.hidePaintings, v -> BapeHackClient.hidePaintings = v));
+        he.add(Setting.group("Wagony",
+                Setting.check("Ukryj", () -> BapeHackClient.hideMinecarts, v -> BapeHackClient.hideMinecarts = v),
+                Setting.check("Bez kolizji", () -> BapeHackClient.noMinecartHit, v -> BapeHackClient.noMinecartHit = v)));
+        he.add(Setting.group("Banery",
+                Setting.check("Ukryj", () -> BapeHackClient.hideBanners, v -> BapeHackClient.hideBanners = v),
+                Setting.check("Bez kolizji", () -> BapeHackClient.noBannerHit, v -> BapeHackClient.noBannerHit = v)));
+        he.add(Setting.group("Obrazy",
+                Setting.check("Ukryj", () -> BapeHackClient.hidePaintings, v -> BapeHackClient.hidePaintings = v),
+                Setting.check("Bez kolizji", () -> BapeHackClient.noPaintingHit, v -> BapeHackClient.noPaintingHit = v)));
+        he.add(Setting.group("Tabliczki",
+                Setting.check("Ukryj", () -> BapeHackClient.hideSigns, v -> BapeHackClient.hideSigns = v),
+                Setting.check("Bez kolizji", () -> BapeHackClient.noSignHit, v -> BapeHackClient.noSignHit = v)));
+        he.add(Setting.group("Piasek",
+                Setting.check("Ukryj", () -> BapeHackClient.hideSand, v -> BapeHackClient.hideSand = v),
+                Setting.check("Bez kolizji", () -> BapeHackClient.noSandHit, v -> BapeHackClient.noSandHit = v)));
 
         List<Setting> as = settings.get(1);
         as.add(Setting.check("ItemFrame", () -> BapeHackClient.antyFrame, v -> BapeHackClient.antyFrame = v));
@@ -288,6 +303,7 @@ public class BapeHackScreen extends Screen {
     }
 
     private float rowHeight(Setting st) {
+        if (st.type == 6) return 22f + (st.kids.size() * 18f + 2f) * sm(st.gopen);
         if (st.type == 5) return msgHeight(st);
         return rowH(st.type) + (st.type == 4 ? 22 * sm(st.expand) : 0f);
     }
@@ -387,6 +403,10 @@ public class BapeHackScreen extends Screen {
             if (st.type == 4) {
                 st.open = false;
                 if (instant) st.expand = 0f;
+            }
+            if (st.type == 6) {
+                st.gexp = false;
+                if (instant) st.gopen = 0f;
             }
         }
     }
@@ -632,6 +652,7 @@ public class BapeHackScreen extends Screen {
             for (Setting st : l) {
                 if (st.type == 4) st.expand = approach(st.expand, st.open ? 1f : 0f, dt * 7f);
                 if (st.type == 5) animMessages(st, dt);
+                if (st.type == 6) st.gopen = approach(st.gopen, st.gexp ? 1f : 0f, dt * 7f);
                 if (st.vis != null) st.shown = approach(st.shown, st.vis.getAsBoolean() ? 1f : 0f, dt * 7f);
             }
         }
@@ -881,6 +902,27 @@ public class BapeHackScreen extends Screen {
         if (live) hits.add(new Hit(x, y, w, CARD_H, 1, id, 0));
     }
 
+    private void drawCheck(DrawContext c, float x, float cy, float w, Setting s, float a, boolean live, float mx, float my) {
+        int ac = acc();
+        boolean hv = live && in(mx, my, x, cy, w, 18);
+
+        s.anim = approach(s.anim, s.gb.getAsBoolean() ? 1f : 0f, dtCur * 9f);
+        s.hov = approach(s.hov, hv ? 1f : 0f, dtCur * 10f);
+
+        float t = sm(s.anim);
+
+        if (s.hov > 0.01f) box(c, x, cy, w, 18, 5f, 0x16FFFFFF, a * sm(s.hov));
+
+        txt(c, s.label, x + 5, cy + 4.5f, TEXT, a);
+
+        float sw = 22f, sh = 11f;
+        float bx = x + w - sw - 5f, by = cy + 3.5f;
+
+        box(c, bx, by, sw, sh, sh / 2f, mix(0x30FFFFFF, (0xDC << 24) | ac, t), a);
+        outline(c, bx, by, sw, sh, sh / 2f, mix(0x48FFFFFF, (0xFF << 24) | ac, t), a);
+        box(c, bx + 2f + (sw - sh) * t, by + 2f, sh - 4f, sh - 4f, (sh - 4f) / 2f, 0xFFFFFFFF, a);
+    }
+
     private void drawSettings(DrawContext c, float x, float y, float w, int mod, float a0, float mx, float my) {
         List<Setting> list = settings.get(mod);
         int cat = catOf(mod);
@@ -900,23 +942,7 @@ public class BapeHackScreen extends Screen {
 
             switch (s.type) {
                 case 0 -> {
-                    boolean hv = live && in(mx, my, x, cy, w, 18);
-
-                    s.anim = approach(s.anim, s.gb.getAsBoolean() ? 1f : 0f, dtCur * 9f);
-                    s.hov = approach(s.hov, hv ? 1f : 0f, dtCur * 10f);
-
-                    float t = sm(s.anim);
-
-                    if (s.hov > 0.01f) box(c, x, cy, w, 18, 5f, 0x16FFFFFF, a * sm(s.hov));
-
-                    txt(c, s.label, x + 5, cy + 4.5f, TEXT, a);
-
-                    float sw = 22f, sh = 11f;
-                    float bx = x + w - sw - 5f, by = cy + 3.5f;
-
-                    box(c, bx, by, sw, sh, sh / 2f, mix(0x30FFFFFF, (0xDC << 24) | ac, t), a);
-                    outline(c, bx, by, sw, sh, sh / 2f, mix(0x48FFFFFF, (0xFF << 24) | ac, t), a);
-                    box(c, bx + 2f + (sw - sh) * t, by + 2f, sh - 4f, sh - 4f, (sh - 4f) / 2f, 0xFFFFFFFF, a);
+                    drawCheck(c, x, cy, w, s, a, live, mx, my);
 
                     if (live) hits.add(new Hit(x, cy, w, 18, 2, i, 0));
                 }
@@ -1075,6 +1101,42 @@ public class BapeHackScreen extends Screen {
                             }
                         }
                         ry += MSG_ROW * k;
+                    }
+                }
+
+                case 6 -> {
+                    boolean hv = live && in(mx, my, x, cy, w, 18);
+                    s.hov = approach(s.hov, hv ? 1f : 0f, dtCur * 10f);
+
+                    boolean anyOn = false;
+
+                    for (Setting kid : s.kids) {
+                        if (kid.gb.getAsBoolean()) anyOn = true;
+                    }
+
+                    s.anim = approach(s.anim, anyOn ? 1f : 0f, dtCur * 8f);
+
+                    float ha = sm(s.hov), oa = sm(s.anim), ex = sm(s.gopen);
+
+                    box(c, x, cy, w, 18, 6f, mix(mix(0x1CFFFFFF, 0x34FFFFFF, ha), (0x3C << 24) | ac, oa), a);
+                    outline(c, x, cy, w, 18, 6f,
+                            mix(mix(0x30FFFFFF, (0x78 << 24) | ac, ha * 0.65f), (0xC8 << 24) | ac, Math.max(oa * 0.6f, ex)), a);
+                    txt(c, s.label, x + (w - tw(s.label)) / 2f, cy + 4.5f, mix(0xFFD6DAE0, 0xFFFFFFFF, oa), a);
+
+                    if (live) hits.add(new Hit(x, cy, w, 18, 17, i, 0));
+
+                    if (ex > 0.02f) {
+                        float ke = a * ex * ex * ex;
+                        float ky = cy + 20f;
+                        boolean kl = live && ex > 0.9f;
+
+                        for (int q = 0; q < s.kids.size(); q++) {
+                            drawCheck(c, x + 4f, ky, w - 8f, s.kids.get(q), ke, kl, mx, my);
+
+                            if (kl) hits.add(new Hit(x + 4f, ky, w - 8f, 18, 16, i, q));
+
+                            ky += 18f;
+                        }
                     }
                 }
 
@@ -1402,6 +1464,21 @@ public class BapeHackScreen extends Screen {
             case 15 -> {
                 Setting s = list.get(hit.a);
                 startEdit(4, s, hit.b, s.gl.get().get(hit.b));
+            }
+            case 16 -> {
+                Setting g = list.get(hit.a);
+                Setting kid = g.kids.get(hit.b);
+                kid.sb.accept(!kid.gb.getAsBoolean());
+            }
+            case 17 -> {
+                Setting g = list.get(hit.a);
+                boolean open = !g.gexp;
+
+                for (Setting o : list) {
+                    if (o.type == 6) o.gexp = false;
+                }
+
+                g.gexp = open;
             }
             default -> { }
         }
