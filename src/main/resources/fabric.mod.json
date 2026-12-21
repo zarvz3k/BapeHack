@@ -15,7 +15,7 @@
     "ebe_v1": [
       "com.bapehack.EbeCompat"
     ]
-  }
+  },
   "mixins": [
     {
       "config": "bapehack.client.mixins.json",
