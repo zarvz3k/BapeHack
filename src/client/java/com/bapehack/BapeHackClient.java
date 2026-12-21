@@ -162,8 +162,7 @@ public class BapeHackClient implements ClientModInitializer {
 
     private static final long ZM_TIMEOUT_MS = 2500;
 
-    public static int zmSelSlot = -1;
-    public static int zmSelCount = -1;
+    public static final Map<String, int[]> zmSelections = new HashMap<>();
     public static boolean zmPicking = false;
 
     private static final Pattern ZM_BONUS = Pattern.compile(
@@ -334,8 +333,24 @@ public class BapeHackClient implements ClientModInitializer {
 
     }
 
+    public static int zmSelSlot() {
+        int[] s = zmSelections.get(serverKey());
+        return s == null ? -1 : s[0];
+    }
+
+    public static int zmSelCount() {
+        int[] s = zmSelections.get(serverKey());
+        return s == null ? -1 : s[1];
+    }
+
+    public static void zmSelClear() {
+        zmSelections.remove(serverKey());
+        zmReset();
+        saveConfig();
+    }
+
     public static int zmPickState() {
-        return zmPicking ? 2 : (zmSelSlot >= 0 ? 1 : 0);
+        return zmPicking ? 2 : (zmSelSlot() >= 0 ? 1 : 0);
     }
 
     public static void zmTogglePick() {
@@ -432,8 +447,7 @@ public class BapeHackClient implements ClientModInitializer {
 
         if (s == null) return false;
 
-        zmSelSlot = s.id;
-        zmSelCount = hs.getScreenHandler().slots.size();
+        zmSelections.put(serverKey(), new int[]{s.id, hs.getScreenHandler().slots.size()});
         zmPicking = false;
         zmReset();
         saveConfig();
@@ -448,8 +462,9 @@ public class BapeHackClient implements ClientModInitializer {
 
     private static void autoZmiankaTick(MinecraftClient mc) {
         ClientPlayerEntity p = mc.player;
+        int selSlot = zmSelSlot();
 
-        if (!autoZmiankaEnabled || zmPicking || zmSelSlot < 0 || p == null || mc.interactionManager == null
+        if (!autoZmiankaEnabled || zmPicking || selSlot < 0 || p == null || mc.interactionManager == null
                 || !(mc.currentScreen instanceof HandledScreen<?> hs)) {
             if (zmState != ZmState.IDLE) zmReset();
             return;
@@ -457,12 +472,12 @@ public class BapeHackClient implements ClientModInitializer {
 
         ScreenHandler h = hs.getScreenHandler();
 
-        if (h != p.currentScreenHandler || h.slots.size() != zmSelCount || zmSelSlot >= h.slots.size()) {
+        if (h != p.currentScreenHandler || h.slots.size() != zmSelCount() || selSlot >= h.slots.size()) {
             zmReset();
             return;
         }
 
-        Slot target = h.slots.get(zmSelSlot);
+        Slot target = h.slots.get(selSlot);
 
         if (zmFocused(mc, hs) != target) {
             zmReset();
@@ -1570,8 +1585,9 @@ private static void renderPearlMarkers(DrawContext ctx) {
         p.setProperty("autoZmiankaEnabled", String.valueOf(autoZmiankaEnabled));
         p.setProperty("zmiankaPercent", String.valueOf(zmiankaPercent));
         p.setProperty("zmiankaRate", String.valueOf(zmiankaRate));
-        p.setProperty("zmSelSlot", String.valueOf(zmSelSlot));
-        p.setProperty("zmSelCount", String.valueOf(zmSelCount));
+        for (Map.Entry<String, int[]> e : zmSelections.entrySet()) {
+            p.setProperty("zmSel." + e.getKey(), e.getValue()[0] + "," + e.getValue()[1]);
+        }
 
         p.setProperty("logoEnabled", String.valueOf(logoEnabled));
         p.setProperty("logoAnim", String.valueOf(logoAnim));
@@ -1719,43 +1735,3 @@ private static void renderPearlMarkers(DrawContext ctx) {
             spammerMessages.clear();
 
             for (int i = 0; i < cnt; i++) {
-                spammerMessages.add(p.getProperty("spammerMsg" + i, ""));
-            }
-        } catch (NumberFormatException ignored) {
-            if (spammerMessages.isEmpty()) spammerMessages.add("");
-        }
-
-        autoZmiankaEnabled = Boolean.parseBoolean(
-                p.getProperty("autoZmiankaEnabled", "false").trim()
-        );
-
-        try {
-            zmiankaPercent = Math.max(0, Math.min(60, Integer.parseInt(p.getProperty("zmiankaPercent", "0").trim())));
-            zmiankaRate = Math.max(1, Math.min(20, Integer.parseInt(p.getProperty("zmiankaRate", "20").trim())));
-            zmSelSlot = Integer.parseInt(p.getProperty("zmSelSlot", "-1").trim());
-            zmSelCount = Integer.parseInt(p.getProperty("zmSelCount", "-1").trim());
-        } catch (NumberFormatException ignored) {
-        }
-
-        logoEnabled = Boolean.parseBoolean(p.getProperty("logoEnabled", "true").trim());
-        logoAnim = Boolean.parseBoolean(p.getProperty("logoAnim", "true").trim());
-
-        try {
-            logoScale = Math.max(0.5f, Math.min(2f, Float.parseFloat(p.getProperty("logoScale", "1").trim())));
-            logoX = Float.parseFloat(p.getProperty("logoX", "0").trim());
-            logoY = Float.parseFloat(p.getProperty("logoY", "0").trim());
-            if (logoX == 0f && logoY == 0f) logoX = Float.NaN;
-        } catch (NumberFormatException ignored) {
-        }
-
-        for (int i = 0; i < binds.length; i++) {
-            try {
-                binds[i] = Integer.parseInt(
-                        p.getProperty("bind" + i, String.valueOf(binds[i])).trim()
-                );
-            } catch (NumberFormatException e) {
-                binds[i] = i == 8 ? GLFW.GLFW_KEY_RIGHT_CONTROL : -1;
-            }
-        }
-    }
-}
