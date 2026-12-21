@@ -795,20 +795,26 @@ public class BapeHackScreen extends Screen {
 
         float gsz = LOGO_SIZE * BapeHackClient.logoScale * fit;
 
-        BapeHackClient.logoX = Math.max(-LOGO_MARGIN, Math.min(this.width - LOGO_MARGIN - gsz * LOGO_FW, BapeHackClient.logoX));
-        BapeHackClient.logoY = Math.max(-LOGO_MARGIN, Math.min(this.height - LOGO_MARGIN - gsz * LOGO_FH, BapeHackClient.logoY));
+if (!Float.isNaN(BapeHackClient.logoX)) {
+    BapeHackClient.logoX = Math.max(-LOGO_MARGIN, Math.min(this.width - LOGO_MARGIN - gsz * LOGO_FW, BapeHackClient.logoX));
+}
 
-        if (!logoInit) {
-            logoCurX = BapeHackClient.logoX;
-            logoCurY = BapeHackClient.logoY;
-            logoInit = true;
-        }
+BapeHackClient.logoY = Math.max(-LOGO_MARGIN, Math.min(this.height - LOGO_MARGIN - gsz * LOGO_FH, BapeHackClient.logoY));
 
-        float prevX = logoCurX;
-        float k = 1f - (float) Math.exp(-dtCur * 22f);
-        logoCurX += (BapeHackClient.logoX - logoCurX) * k;
-        logoCurY += (BapeHackClient.logoY - logoCurY) * k;
+float tgtX = Float.isNaN(BapeHackClient.logoX)
+        ? (this.width - gsz * LOGO_FW) / 2f - LOGO_MARGIN
+        : BapeHackClient.logoX;
 
+if (!logoInit) {
+    logoCurX = tgtX;
+    logoCurY = BapeHackClient.logoY;
+    logoInit = true;
+}
+
+float prevX = logoCurX;
+float k = 1f - (float) Math.exp(-dtCur * 22f);
+logoCurX += (tgtX - logoCurX) * k;
+logoCurY += (BapeHackClient.logoY - logoCurY) * k;
         swing(dtCur, dtCur > 0f ? (logoCurX - prevX) / dtCur : 0f);
 
         int la = Math.max(0, Math.min(255, (int) (255 * ga)));
