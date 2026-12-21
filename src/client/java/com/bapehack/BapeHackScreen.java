@@ -67,6 +67,7 @@ public class BapeHackScreen extends Screen {
         BooleanSupplier vis; float shown = 1f;
         int dec = 1; String suf = "";
         String[] opts; IntSupplier gi; IntConsumer si; boolean open; float expand;
+        Runnable act;
 
         static Setting group(String l, Setting... kids) {
             Setting x = new Setting(); x.type = 6; x.label = l; x.kids = Arrays.asList(kids); return x;
@@ -86,6 +87,9 @@ public class BapeHackScreen extends Screen {
         }
         static Setting choice(String l, String[] opts, IntSupplier g, IntConsumer s) {
             Setting x = new Setting(); x.type = 4; x.label = l; x.opts = opts; x.gi = g; x.si = s; x.pos = g.getAsInt(); return x;
+        }
+        static Setting pick(String l, IntSupplier state, Runnable act) {
+            Setting x = new Setting(); x.type = 7; x.label = l; x.gi = state; x.act = act; return x;
         }
         static Setting text(String l, int maxLen, Supplier<String> g, Consumer<String> s) {
             Setting x = new Setting(); x.type = 3; x.label = l; x.maxLen = maxLen; x.gs = g; x.ss = s; return x;
@@ -210,8 +214,10 @@ public class BapeHackScreen extends Screen {
                 .when(() -> BapeHackClient.logoEnabled));
 
         List<Setting> az = settings.get(9);
-        az.add(Setting.choice("Sprawdź:", new String[]{"Opis", "Chat"},
-                () -> BapeHackClient.zmiankaMode, v -> BapeHackClient.zmiankaMode = v));
+        az.add(Setting.pick("Wybierz Zmiankę", BapeHackClient::zmPickState, () -> {
+            BapeHackClient.zmTogglePick();
+            if (BapeHackClient.zmPicking) this.close();
+        }));
         az.add(Setting.percent("Wymagany bonus", 0, 60,
                 () -> (float) BapeHackClient.zmiankaPercent,
                 v -> BapeHackClient.zmiankaPercent = Math.max(0, Math.min(60, Math.round(v)))));
@@ -299,7 +305,7 @@ public class BapeHackScreen extends Screen {
     }
 
     private static int rowH(int type) {
-        return switch (type) { case 0, 2, 4 -> 20; case 1 -> 32; default -> 34; };
+        return switch (type) { case 0, 2, 4, 7 -> 20; case 1 -> 32; default -> 34; };
     }
 
     private float rowHeight(Setting st) {
@@ -1146,6 +1152,26 @@ logoCurY += (BapeHackClient.logoY - logoCurY) * k;
                     }
                 }
 
+                case 7 -> {
+                    boolean hv = live && in(mx, my, x, cy, w, 18);
+                    s.hov = approach(s.hov, hv ? 1f : 0f, dtCur * 10f);
+
+                    float ha = sm(s.hov);
+                    int st = s.gi.getAsInt();
+
+                    box(c, x, cy, w, 18, 6f, mix(0x1CFFFFFF, 0x34FFFFFF, ha), a);
+                    outline(c, x, cy, w, 18, 6f, mix(0x30FFFFFF, (0x78 << 24) | ac, Math.max(ha * 0.65f, st == 2 ? 1f : 0f)), a);
+                    txt(c, s.label, x + 8, cy + 4.5f, TEXT, a);
+
+                    String r = st == 1 ? "Ustawiono"
+                            : st == 2 ? new String[]{"", ".", "..", "..."}[(int) ((nowMs / 320) % 4)]
+                            : "Nie wybrano";
+
+                    txt(c, r, x + w - 8 - tw(r), cy + 4.5f, st == 0 ? TEXT_DIM : ac, a);
+
+                    if (live) hits.add(new Hit(x, cy, w, 18, 18, i, 0));
+                }
+
                 default -> {
                     boolean ed = editS == s && editKind == 2;
 
@@ -1476,6 +1502,7 @@ logoCurY += (BapeHackClient.logoY - logoCurY) * k;
                 Setting kid = g.kids.get(hit.b);
                 kid.sb.accept(!kid.gb.getAsBoolean());
             }
+            case 18 -> list.get(hit.a).act.run();
             case 17 -> {
                 Setting g = list.get(hit.a);
                 boolean open = !g.gexp;
