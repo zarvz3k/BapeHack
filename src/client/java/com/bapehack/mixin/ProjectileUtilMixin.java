@@ -3,6 +3,7 @@ package com.bapehack.mixin;
 import com.bapehack.BapeHackClient;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.decoration.painting.PaintingEntity;
+import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.entity.projectile.ProjectileUtil;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -18,9 +19,19 @@ public class ProjectileUtilMixin {
             at = @At("HEAD"),
             argsOnly = true
     )
-    private static Predicate<Entity> bh$skipPaintings(Predicate<Entity> original) {
-        if (!BapeHackClient.hideEntityEnabled || !BapeHackClient.hidePaintings) return original;
+    private static Predicate<Entity> bh$skipEntities(Predicate<Entity> original) {
+        return original.and(e -> {
+            if (!e.getWorld().isClient) return true;
 
-        return original.and(e -> !(e instanceof PaintingEntity) || !e.getWorld().isClient);
+            if (e instanceof PaintingEntity) {
+                return !(BapeHackClient.hideEntityEnabled && BapeHackClient.hidePaintings);
+            }
+
+            if (e instanceof PlayerEntity) {
+                return !BapeHackClient.placeThroughActive();
+            }
+
+            return true;
+        });
     }
 }
