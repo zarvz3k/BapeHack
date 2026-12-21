@@ -136,6 +136,7 @@ public class BapeHackScreen extends Screen {
     private int editKind = 0;
     private int editCh = 0;
     private final StringBuilder buf = new StringBuilder();
+    private boolean selAll = false;
 
     private Setting pickSet = null;
     private float pickH, pickS, pickV;
@@ -304,9 +305,47 @@ public class BapeHackScreen extends Screen {
         return (float) Math.sin(k * 40) * (1f - k) * 4f;
     }
 
-    private void sign(DrawContext c, float cx, float cy, boolean plus, int argb, float f) {
-        box(c, cx - 3.5f, cy - 0.75f, 7f, 1.5f, 0.75f, argb, f);
-        if (plus) box(c, cx - 0.75f, cy - 3.5f, 1.5f, 7f, 0.75f, argb, f);
+    private void sign(DrawContext c, float cx, float cy, boolean plus, float f) {
+        if (f * ga <= 0.01f) return;
+
+        float k = 9f * S / 456f;
+        int rgb = acc();
+        float dcx = cx * S, dcy = cy * S;
+        float rad = 228f * k + 2f;
+        int x0 = (int) Math.floor(dcx - rad), x1 = (int) Math.ceil(dcx + rad);
+        int y0 = (int) Math.floor(dcy - rad), y1 = (int) Math.ceil(dcy + rad);
+
+        float r0 = (rgb >> 16) & 255, g0 = (rgb >> 8) & 255, b0 = rgb & 255;
+
+        for (int y = y0; y <= y1; y++) {
+            for (int x = x0; x <= x1; x++) {
+                float dx = x + 0.5f - dcx, dy = y + 0.5f - dcy;
+                float lx = dx / k, ly = dy / k;
+
+                float qx = Math.max(Math.abs(lx) - 192f, 0f);
+                float sd = (float) Math.sqrt(qx * qx + ly * ly) - 36f;
+
+                if (plus) {
+                    float qy = Math.max(Math.abs(ly) - 192f, 0f);
+                    sd = Math.min(sd, (float) Math.sqrt(lx * lx + qy * qy) - 36f);
+                }
+
+                float cov = Math.max(0f, Math.min(1f, 0.5f - sd * k));
+                if (cov <= 0f) continue;
+
+                float rim = Math.max(0f, Math.min(1f, 1f - (-sd * k) / 1.2f));
+                float t = Math.max(0f, Math.min(1f, 0.5f + 0.5f * (dx + dy) / (228f * k)));
+                float dim = 1f - 0.2f * t;
+                float rm = rim * 0.8f;
+
+                int rr = (int) (r0 * dim + (r0 - r0 * dim) * rm);
+                int gg = (int) (g0 * dim + (g0 - g0 * dim) * rm);
+                int bb = (int) (b0 * dim + (b0 - b0 * dim) * rm);
+                int a8 = (int) (255 * cov);
+
+                c.fill(x, y, x + 1, y + 1, col((a8 << 24) | (rr << 16) | (gg << 8) | bb, f));
+            }
+        }
     }
 
     private void msgSet() {
@@ -996,7 +1035,7 @@ public class BapeHackScreen extends Screen {
 
                     box(c, psx, cy + 3f, 14f, 14f, 5f, mix(0x1CFFFFFF, 0x34FFFFFF, ph), a);
                     outline(c, psx, cy + 3f, 14f, 14f, 5f, mix(0x30FFFFFF, (0x78 << 24) | ac, ph * 0.65f), a);
-                    sign(c, psx + 7f, cy + 10f, true, 0xFF000000 | ac, a);
+                    sign(c, psx + 7f, cy + 10f, true, a);
                     if (live) hits.add(new Hit(btnX - 2, cy + 1, 18, 18, 13, i, 0));
 
                     float ry = cy + MSG_HEAD;
@@ -1010,21 +1049,26 @@ public class BapeHackScreen extends Screen {
                             box(c, x, ry, bw, MSG_BOX, 6f, ed ? ((0x44 << 24) | ac) : (hv ? 0x2CFFFFFF : 0x22FFFFFF), ar);
                             outline(c, x, ry, bw, MSG_BOX, 6f, ed ? ((0xC8 << 24) | ac) : 0x34FFFFFF, ar);
                             String raw = ed ? buf.toString() : ml.get(r);
-                            String t;
+                            String t = raw;
                             int tc = TEXT;
-                            if (raw.isEmpty() && !ed) {
-                                t = "Wpisz wiadomość...";
+
+                            if (raw.isEmpty()) {
+                                t = new String[]{"", ".", "..", "..."}[(int) ((nowMs / 320) % 4)];
                                 tc = TEXT_DIM;
-                            } else {
-                                t = ed ? raw + cursor() : raw;
                             }
+
                             while (tw(t) > bw - 12 && t.length() > 1) t = t.substring(1);
+
+                            if (ed && selAll && !raw.isEmpty()) {
+                                box(c, x + 5f, ry + 4f, tw(t) + 2f, 12f, 3f, (0x70 << 24) | ac, ar);
+                            }
+
                             txt(c, t, x + 6, ry + 5.5f, tc, ar);
                             boolean mv = rl && in(mx, my, btnX - 2, ry + 1, 18, 18);
                             float msx = btnX + (r == s.minusShakeRow ? shakeX(s.minusShake) : 0f);
                             box(c, msx, ry + 3f, 14f, 14f, 5f, mv ? 0x34FFFFFF : 0x1CFFFFFF, ar);
                             outline(c, msx, ry + 3f, 14f, 14f, 5f, mv ? ((0x78 << 24) | ac) : 0x30FFFFFF, ar);
-                            sign(c, msx + 7f, ry + 10f, false, 0xFF000000 | ac, ar);
+                            sign(c, msx + 7f, ry + 10f, false, ar);
                             if (rl) {
                                 hits.add(new Hit(x, ry, bw, MSG_BOX, 15, i, r));
                                 hits.add(new Hit(btnX - 2, ry + 1, 18, 18, 14, i, r));
@@ -1150,6 +1194,7 @@ public class BapeHackScreen extends Screen {
     }
 
     private void startEdit(int kind, Setting s, int ch, String initial) {
+        selAll = false;
         editS = s; editKind = kind; editCh = ch;
         buf.setLength(0);
         buf.append(initial);
@@ -1409,9 +1454,16 @@ public class BapeHackScreen extends Screen {
         } else if (editKind == 3) {
             if (Character.isDigit(chr) && buf.length() < 3) buf.append(chr);
         } else if (editKind == 4) {
-            if (chr >= 32 && chr != 127 && chr != 167 && buf.length() < 256) {
-                buf.append(chr);
-                msgSet();
+            if (chr >= 32 && chr != 127 && chr != 167) {
+                if (selAll) {
+                    buf.setLength(0);
+                    selAll = false;
+                }
+
+                if (buf.length() < 256) {
+                    buf.append(chr);
+                    msgSet();
+                }
             }
         } else if (chr >= 32 && buf.length() < editS.maxLen) {
             buf.append(chr);
@@ -1424,21 +1476,38 @@ public class BapeHackScreen extends Screen {
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         if (editS != null) {
+            boolean ctrl = Screen.hasControlDown();
+
             if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
                 commitEdit();
             } else if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
                 editS = null;
-            } else if (keyCode == GLFW.GLFW_KEY_BACKSPACE && buf.length() > 0) {
-                buf.setLength(buf.length() - 1);
-                if (editKind == 2) editS.ss.accept(buf.toString());
-                else if (editKind == 4) msgSet();
-            } else if (editKind == 4 && keyCode == GLFW.GLFW_KEY_V && Screen.hasControlDown()) {
+            } else if (editKind == 4 && ctrl && keyCode == GLFW.GLFW_KEY_A) {
+                selAll = buf.length() > 0;
+            } else if (editKind == 4 && ctrl && keyCode == GLFW.GLFW_KEY_V) {
+                if (selAll) {
+                    buf.setLength(0);
+                    selAll = false;
+                }
+
                 String clip = this.client.keyboard.getClipboard();
+
                 for (int i = 0; i < clip.length() && buf.length() < 256; i++) {
                     char ch = clip.charAt(i);
                     if (ch >= 32 && ch != 127 && ch != 167) buf.append(ch);
                 }
+
                 msgSet();
+            } else if (keyCode == GLFW.GLFW_KEY_BACKSPACE || keyCode == GLFW.GLFW_KEY_DELETE) {
+                if (editKind == 4 && selAll) {
+                    buf.setLength(0);
+                    selAll = false;
+                    msgSet();
+                } else if (keyCode == GLFW.GLFW_KEY_BACKSPACE && buf.length() > 0) {
+                    buf.setLength(buf.length() - 1);
+                    if (editKind == 2) editS.ss.accept(buf.toString());
+                    else if (editKind == 4) msgSet();
+                }
             }
 
             return true;
