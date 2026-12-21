@@ -12,7 +12,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public class DecorationEntityMixin {
     @Inject(method = "canHit", at = @At("HEAD"), cancellable = true)
     private void bh$noPaintingHit(CallbackInfoReturnable<Boolean> cir) {
-        if (BapeHackClient.hideEntityEnabled && BapeHackClient.hidePaintings
+        if (BapeHackClient.hideEntityEnabled && BapeHackClient.noPaintingHit
                 && (Object) this instanceof PaintingEntity) {
             cir.setReturnValue(false);
         }
