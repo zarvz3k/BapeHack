@@ -1,10 +1,11 @@
-package com.bapehack.mixin;
+    package com.bapehack.mixin;
 
 import com.bapehack.BapeHackClient;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.decoration.painting.PaintingEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.entity.projectile.ProjectileUtil;
+import net.minecraft.entity.FallingBlockEntity)
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
@@ -24,7 +25,11 @@ public class ProjectileUtilMixin {
             if (!e.getWorld().isClient) return true;
 
             if (e instanceof PaintingEntity) {
-                return !(BapeHackClient.hideEntityEnabled && BapeHackClient.hidePaintings);
+                return !(BapeHackClient.hideEntityEnabled && BapeHackClient.noPaintingHit);
+            }
+
+            if (e instanceof FallingBlockEntity) {
+                return !(BapeHackClient.hideEntityEnabled && BapeHackClient.noSandHit);
             }
 
             if (e instanceof PlayerEntity) {
