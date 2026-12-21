@@ -9,8 +9,13 @@
   "license": "CC0-1.0",
   "environment": "client",
   "entrypoints": {
-    "client": ["com.bapehack.BapeHackClient"]
-  },
+    "client": [
+      "com.bapehack.BapeHackClient"
+    ],
+    "ebe_v1": [
+      "com.bapehack.EbeCompat"
+    ]
+  }
   "mixins": [
     {
       "config": "bapehack.client.mixins.json",
