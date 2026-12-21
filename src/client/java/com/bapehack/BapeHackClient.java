@@ -17,6 +17,7 @@ import net.minecraft.block.DecoratedPotBlock;
 import net.minecraft.block.TrapdoorBlock;
 import net.minecraft.block.enums.BlockHalf;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.screen.ingame.AbstractSignEditScreen;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.ingame.GenericContainerScreen;
 import net.minecraft.client.gui.screen.ingame.HandledScreen;
@@ -274,6 +275,14 @@ public class BapeHackClient implements ClientModInitializer {
                 ScreenEvents.afterRender(screen).register(
                         (s, ctx, mx, my, d) -> autoZmiankaTick(client)
                 );
+            }
+        });
+
+        ScreenEvents.AFTER_INIT.register((client, screen, w, h) -> {
+            if (noSignInteractEnabled && screen instanceof AbstractSignEditScreen) {
+                client.send(() -> {
+            if (client.currentScreen == screen) client.setScreen(null);
+                });
             }
         });
 
