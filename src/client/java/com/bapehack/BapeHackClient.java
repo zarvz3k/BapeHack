@@ -7,10 +7,10 @@ import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
-import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.block.AbstractSignBlock;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.DecoratedPotBlock;
@@ -30,7 +30,12 @@ import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.component.DataComponentTypes;
 import net.minecraft.component.type.LoreComponent;
+import net.minecraft.block.entity.BannerBlockEntity;
+import net.minecraft.block.entity.BlockEntity;
+import net.minecraft.block.entity.SignBlockEntity;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.FallingBlockEntity;
+import net.minecraft.entity.vehicle.AbstractMinecartEntity;
 import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.decoration.ItemFrameEntity;
 import net.minecraft.entity.decoration.painting.PaintingEntity;
@@ -85,12 +90,12 @@ public class BapeHackClient implements ClientModInitializer {
     public static final String[] MODULE_NAMES = {
             "HideEntity", "AntySteal", "NameProtect", "SwingThrough",
             "AutoDripstone", "AntyKostka", "PearlTracker", "ArmorHover", "ClickGui", "AutoZmianka",
-            "BetterPainting", "PlaceThrough", "Spammer"
+            "BetterPainting", "PlaceThrough", "Spammer", "NoSignInteract"
     };
     public static final int[] binds = {
-            -1, -1, -1, -1, -1, -1, -1, -1, GLFW.GLFW_KEY_RIGHT_CONTROL, -1, -1, -1, -1
+            -1, -1, -1, -1, -1, -1, -1, -1, GLFW.GLFW_KEY_RIGHT_CONTROL, -1, -1, -1, -1, -1
     };
-    private static final boolean[] prevDown = new boolean[13];
+    private static final boolean[] prevDown = new boolean[14];
     private static boolean prevMenuDown = false;
 
     public static boolean hideEntityEnabled = false;
@@ -98,6 +103,14 @@ public class BapeHackClient implements ClientModInitializer {
     public static boolean noMinecartHit = false;
     public static boolean hidePaintings = false;
     public static boolean hideBanners = false;
+    public static boolean noBannerHit = false;
+    public static boolean noPaintingHit = false;
+    public static boolean hideSigns = false;
+    public static boolean noSignHit = false;
+    public static boolean hideSand = false;
+    public static boolean noSandHit = false;
+
+    public static boolean noSignInteractEnabled = false;
 
     public static boolean antyItemFrameEnabled = false;
     public static boolean antyFrame = true;
@@ -299,14 +312,20 @@ public class BapeHackClient implements ClientModInitializer {
             return ActionResult.PASS;
         });
 
-        AttackEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
-            if (hideEntityEnabled && hidePaintings && world.isClient()
-                    && entity instanceof PaintingEntity) {
+        UseBlockCallback.EVENT.register((player, world, hand, hit) -> {
+            if (!noSignInteractEnabled || !world.isClient()) return ActionResult.PASS;
+
+            boolean holding = !player.getMainHandStack().isEmpty() || !player.getOffHandStack().isEmpty();
+
+            if (player.isSneaking() && holding) return ActionResult.PASS;
+
+            if (world.getBlockState(hit.getBlockPos()).getBlock() instanceof AbstractSignBlock) {
                 return ActionResult.FAIL;
             }
 
             return ActionResult.PASS;
         });
+
     }
 
     private static double zmParseBonus(String lower) {
@@ -1205,6 +1224,21 @@ private static void renderPearlMarkers(DrawContext ctx) {
         if (t.landing != null) pearlMarker(ctx, mc, t.landing, fade, sw, sh);
     }
 }
+    public static boolean hideEntityRender(Entity e) {
+        if (!hideEntityEnabled) return false;
+        if (e instanceof AbstractMinecartEntity) return hideMinecarts;
+        if (e instanceof PaintingEntity) return hidePaintings;
+        if (e instanceof FallingBlockEntity) return hideSand;
+        return false;
+    }
+
+    public static boolean hideBlockEntityRender(BlockEntity b) {
+        if (!hideEntityEnabled) return false;
+        if (b instanceof BannerBlockEntity) return hideBanners;
+        if (b instanceof SignBlockEntity) return hideSigns;
+        return false;
+    }
+
     public static boolean armorHoverClick(Slot slot) {
         if (!armorHoverEnabled || slot == null) return false;
 
@@ -1283,6 +1317,7 @@ private static void renderPearlMarkers(DrawContext ctx) {
             case 10 -> betterPaintingEnabled;
             case 11 -> placeThroughEnabled;
             case 12 -> spammerEnabled;
+            case 13 -> noSignInteractEnabled;
             default -> false;
         };
     }
@@ -1303,6 +1338,7 @@ private static void renderPearlMarkers(DrawContext ctx) {
             case 10 -> betterPaintingEnabled = now;
             case 11 -> placeThroughEnabled = now;
             case 12 -> { spammerEnabled = now; spammerTicks = 0; }
+            case 13 -> noSignInteractEnabled = now;
             default -> {
                 return;
             }
@@ -1403,13 +1439,16 @@ private static void renderPearlMarkers(DrawContext ctx) {
 
     public static void updateSwingScan() {
         swingScan = (swingThroughEnabled && holdsWeapon())
-                || (hideEntityEnabled && hideBanners)
+                || (hideEntityEnabled && (noBannerHit || noSignHit))
                 || (betterPaintingEnabled && holdsPainting());
     }
 
     public static boolean isSwingBlock(BlockState s) {
-        if (hideEntityEnabled && hideBanners
-                && s.getBlock() instanceof net.minecraft.block.AbstractBannerBlock) {
+        if (hideEntityEnabled && noBannerHit && s.getBlock() instanceof net.minecraft.block.AbstractBannerBlock) {
+            return true;
+        }
+
+        if (hideEntityEnabled && noSignHit && s.getBlock() instanceof AbstractSignBlock) {
             return true;
         }
 
@@ -1462,6 +1501,13 @@ private static void renderPearlMarkers(DrawContext ctx) {
         p.setProperty("noMinecartHit", String.valueOf(noMinecartHit));
         p.setProperty("hidePaintings", String.valueOf(hidePaintings));
         p.setProperty("hideBanners", String.valueOf(hideBanners));
+        p.setProperty("noBannerHit", String.valueOf(noBannerHit));
+        p.setProperty("noPaintingHit", String.valueOf(noPaintingHit));
+        p.setProperty("hideSigns", String.valueOf(hideSigns));
+        p.setProperty("noSignHit", String.valueOf(noSignHit));
+        p.setProperty("hideSand", String.valueOf(hideSand));
+        p.setProperty("noSandHit", String.valueOf(noSandHit));
+        p.setProperty("noSignInteractEnabled", String.valueOf(noSignInteractEnabled));
         p.setProperty("antyItemFrameEnabled", String.valueOf(antyItemFrameEnabled));
         p.setProperty("antyFrame", String.valueOf(antyFrame));
         p.setProperty("antyPot", String.valueOf(antyPot));
@@ -1542,6 +1588,13 @@ private static void renderPearlMarkers(DrawContext ctx) {
         noMinecartHit = Boolean.parseBoolean(p.getProperty("noMinecartHit", "false").trim());
         hidePaintings = Boolean.parseBoolean(p.getProperty("hidePaintings", "false").trim());
         hideBanners = Boolean.parseBoolean(p.getProperty("hideBanners", "false").trim());
+        noBannerHit = Boolean.parseBoolean(p.getProperty("noBannerHit", "false").trim());
+        noPaintingHit = Boolean.parseBoolean(p.getProperty("noPaintingHit", "false").trim());
+        hideSigns = Boolean.parseBoolean(p.getProperty("hideSigns", "false").trim());
+        noSignHit = Boolean.parseBoolean(p.getProperty("noSignHit", "false").trim());
+        hideSand = Boolean.parseBoolean(p.getProperty("hideSand", "false").trim());
+        noSandHit = Boolean.parseBoolean(p.getProperty("noSandHit", "false").trim());
+        noSignInteractEnabled = Boolean.parseBoolean(p.getProperty("noSignInteractEnabled", "false").trim());
 
         antyItemFrameEnabled = Boolean.parseBoolean(
                 p.getProperty("antyItemFrameEnabled", "false").trim()
