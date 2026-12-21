@@ -888,7 +888,7 @@ public class BapeHackClient implements ClientModInitializer {
         Set<Integer> seen = new HashSet<>();
 
         for (Entity e : world.getEntities()) {
-            if (!(e instanceof EnderPearlEntity)) continue;
+            if (!(e instanceof EnderPearlEntity pearl) || pearl.getOwner() == client.player) continue;
 
             int id = e.getId();
             Vec3d pos = e.getPos();
@@ -919,7 +919,7 @@ public class BapeHackClient implements ClientModInitializer {
             }
         }
 
-        Iterator<Map.Entry<Integer, Trail>> it = activeTrails.entrySet().iterator();
+        Iterator> it = activeTrails.entrySet().iterator();
 
         while (it.hasNext()) {
             Map.Entry<Integer, Trail> en = it.next();
@@ -1008,7 +1008,7 @@ public class BapeHackClient implements ClientModInitializer {
                 pz = sz / sl;
             }
 
-            double w = base * (1.0 + dist * 0.05);
+            double w = base * (1.0 + Math.min(dist, 40.0) * 0.05);
             double ox = px * w, oy = py * w, oz = pz * w;
             int o = i * 9;
 
@@ -1053,7 +1053,7 @@ public class BapeHackClient implements ClientModInitializer {
         Vec3d v = nrm.crossProduct(u);
         Vec3d c = t.landing.add(nrm.multiply(0.03)).subtract(cam);
 
-        double wd = 0.09 * (1.0 + c.length() * 0.04);
+        double wd = 0.09 * (1.0 + Math.min(c.length(), 30.0) * 0.04);
         double ro = 0.5 + wd * 0.5;
         double ri = Math.max(0.0, ro - wd);
         int seg = 32;
@@ -1106,8 +1106,8 @@ private static void pearlPx(DrawContext ctx, int px, int py, float cov, float t,
     ctx.fill(px, py, px + 1, py + 1, col);
 }
 
-private static void pearlDrawDiamond(DrawContext ctx, float cx, float cy, float gs, float fade) {
-    float sc = MK_K * gs;
+private static void pearlDrawDiamond(DrawContext ctx, float cx, float cy, float gs, float ms, float fade) {
+    float sc = MK_K * gs * ms;
     int rgb = pearlColor & 0xFFFFFF;
     float rad = 261f * sc + 2f;
     int x0 = (int) Math.floor(cx - rad), x1 = (int) Math.ceil(cx + rad);
@@ -1139,8 +1139,8 @@ private static void pearlDrawDiamond(DrawContext ctx, float cx, float cy, float 
     }
 }
 
-private static void pearlDrawChevron(DrawContext ctx, float cx, float cy, float ux, float uy, float gs, float fade) {
-    float sc = MK_K * gs;
+private static void pearlDrawChevron(DrawContext ctx, float cx, float cy, float ux, float uy, float gs, float ms, float fade) {
+    float sc = MK_K * gs * ms;
     int rgb = pearlColor & 0xFFFFFF;
     float rad = 255f * sc + 2f;
     int x0 = (int) Math.floor(cx - rad), x1 = (int) Math.ceil(cx + rad);
@@ -1164,6 +1164,11 @@ private static void pearlDrawChevron(DrawContext ctx, float cx, float cy, float 
     }
 }
 
+private static float markerScale(double dist) {
+    float t = (float) Math.max(0.0, Math.min(1.0, (dist - 12.0) / 58.0));
+    return 1f - 0.5f * t;
+}
+
 private static void pearlMarker(DrawContext ctx, MinecraftClient mc, Vec3d p, float fade, int sw, int sh) {
     double dx = p.x - pearlCam.x, dy = p.y - pearlCam.y, dz = p.z - pearlCam.z;
     double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
@@ -1183,16 +1188,17 @@ private static void pearlMarker(DrawContext ctx, MinecraftClient mc, Vec3d p, fl
     int white = (a << 24) | 0xFFFFFF;
     String label = (int) dist + "m";
 
+    float ms = markerScale(dist);
     float gs = (float) mc.getWindow().getScaleFactor();
-    MatrixStack ms = ctx.getMatrices();
+    MatrixStack ms2 = ctx.getMatrices();
 
     if (front && x >= margin && x <= sw - margin && y >= margin && y <= sh - margin) {
-        ms.push();
-        ms.scale(1f / gs, 1f / gs, 1f);
-        pearlDrawDiamond(ctx, x * gs, y * gs, gs, fade);
-        ms.pop();
+        ms2.push();
+        ms2.scale(1f / gs, 1f / gs, 1f);
+        pearlDrawDiamond(ctx, x * gs, y * gs, gs, ms, fade);
+        ms2.pop();
 
-        ctx.drawCenteredTextWithShadow(mc.textRenderer, label, Math.round(x), Math.round(y - MK_HD - 11f), white);
+        ctx.drawCenteredTextWithShadow(mc.textRenderer, label, Math.round(x), Math.round(y - MK_HD * ms - 11f), white);
         return;
     }
 
@@ -1207,12 +1213,15 @@ private static void pearlMarker(DrawContext ctx, MinecraftClient mc, Vec3d p, fl
     float len = (float) Math.sqrt(ddx * ddx + ddy * ddy);
     float ux = ddx / len, uy = ddy / len;
 
-    ms.push();
-    ms.scale(1f / gs, 1f / gs, 1f);
-    pearlDrawChevron(ctx, ax * gs, ay * gs, ux, uy, gs, fade);
-    ms.pop();
+    ms2.push();
+    ms2.scale(1f / gs, 1f / gs, 1f);
+    pearlDrawChevron(ctx, ax * gs, ay * gs, ux, uy, gs, ms, fade);
+    ms2.pop();
 
-    ctx.drawCenteredTextWithShadow(mc.textRenderer, label, Math.round(ax - ux * 24f), Math.round(ay - uy * 16f) - 4, white);
+    float lo = 14f + 10f * ms;
+    float lv = 10f + 6f * ms;
+
+    ctx.drawCenteredTextWithShadow(mc.textRenderer, label, Math.round(ax - ux * lo), Math.round(ay - uy * lv) - 4, white);
 }
 
 private static void renderPearlMarkers(DrawContext ctx) {
