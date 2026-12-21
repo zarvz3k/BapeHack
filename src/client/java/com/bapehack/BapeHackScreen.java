@@ -28,8 +28,9 @@ import java.util.function.Supplier;
 public class BapeHackScreen extends Screen {
 
     private static final String[] CAT = {"PvP", "Visual", "Utility"};
-    private static final int[][] CATMODS = {{3, 4, 5, 11}, {0, 6, 8}, {2, 7, 1, 9, 10}};
+    private static final int[][] CATMODS = {{3, 4, 5, 11}, {0, 6, 8}, {2, 7, 1, 9, 10, 12}};
     private static final int N = 13;
+    private static final float MSG_HEAD = 20f, MSG_ROW = 24f, MSG_BOX = 20f;
 
     private static final float CW = 150f, GAP = 10f, HEAD = 30f, CARD_H = 22f, STEP = 26f;
     private static final float PICK_H = 72f;
@@ -53,6 +54,10 @@ public class BapeHackScreen extends Screen {
     private static final class Setting {
         int type;
         String label;
+        Supplier<List<String>> gl; int maxItems;
+        float[] ra = new float[8];
+        int remIdx = -1;
+        long plusShake, minusShake; int minusShakeRow = -1;
         BooleanSupplier gb; Consumer<Boolean> sb;
         Supplier<Float> gf; Consumer<Float> sf; float min, max, step;
         IntSupplier gc; IntConsumer sc; boolean alpha;
@@ -80,6 +85,11 @@ public class BapeHackScreen extends Screen {
         }
         static Setting text(String l, int maxLen, Supplier<String> g, Consumer<String> s) {
             Setting x = new Setting(); x.type = 3; x.label = l; x.maxLen = maxLen; x.gs = g; x.ss = s; return x;
+        }
+        static Setting messages(String l, int max, Supplier<List<String>> g) {
+            Setting x = new Setting(); x.type = 5; x.label = l; x.maxItems = max; x.gl = g;
+            Arrays.fill(x.ra, 1f);
+            return x;
         }
     }
 
@@ -194,6 +204,15 @@ public class BapeHackScreen extends Screen {
                 v -> BapeHackClient.zmiankaRate = Math.max(1, Math.min(20, Math.round(v))));
         rate.dec = 0;
         az.add(rate);
+
+        List<Setting> sp = settings.get(12);
+        Setting spT = Setting.slider("Czas/s", 1, 10, 1,
+                () -> (float) BapeHackClient.spammerInterval,
+                v -> BapeHackClient.spammerInterval = Math.max(1, Math.min(10, Math.round(v))));
+        spT.dec = 0;
+        spT.suf = "s";
+        sp.add(spT);
+        sp.add(Setting.messages("Wiadomość:", 5, () -> BapeHackClient.spammerMessages));
     }
 
     private static void mPush(DrawContext c) { c.getMatrices().push(); }
@@ -267,6 +286,53 @@ public class BapeHackScreen extends Screen {
         return switch (type) { case 0, 2, 4 -> 20; case 1 -> 32; default -> 34; };
     }
 
+    private float rowHeight(Setting st) {
+        if (st.type == 5) return msgHeight(st);
+        return rowH(st.type) + (st.type == 4 ? 22 * sm(st.expand) : 0f);
+    }
+
+    private float msgHeight(Setting st) {
+        List<String> l = st.gl.get();
+        float h = MSG_HEAD;
+        for (int i = 0; i < l.size() && i < st.ra.length; i++) h += MSG_ROW * sm(st.ra[i]);
+        return h;
+    }
+
+    private float shakeX(long t) {
+        if (t <= 0 || nowMs - t >= 350) return 0f;
+        float k = (nowMs - t) / 350f;
+        return (float) Math.sin(k * 40) * (1f - k) * 4f;
+    }
+
+    private void sign(DrawContext c, float cx, float cy, boolean plus, int argb, float f) {
+        box(c, cx - 3.5f, cy - 0.75f, 7f, 1.5f, 0.75f, argb, f);
+        if (plus) box(c, cx - 0.75f, cy - 3.5f, 1.5f, 7f, 0.75f, argb, f);
+    }
+
+    private void msgSet() {
+        if (editS == null || editS.gl == null) return;
+        List<String> l = editS.gl.get();
+        if (editCh >= 0 && editCh < l.size()) l.set(editCh, buf.toString());
+    }
+
+    private void animMessages(Setting st, float dt) {
+        List<String> l = st.gl.get();
+        for (int i = 0; i < l.size() && i < st.ra.length; i++) {
+            st.ra[i] = approach(st.ra[i], i == st.remIdx ? 0f : 1f, dt * 6f);
+        }
+        if (st.remIdx >= 0 && (st.remIdx >= l.size() || st.ra[st.remIdx] <= 0f)) {
+            int r = st.remIdx;
+            st.remIdx = -1;
+            if (r < l.size()) l.remove(r);
+            for (int i = r; i < st.ra.length - 1; i++) st.ra[i] = st.ra[i + 1];
+            st.ra[st.ra.length - 1] = 0f;
+            if (editS == st && editKind == 4) {
+                if (editCh == r) editS = null;
+                else if (editCh > r) editCh--;
+            }
+        }
+    }
+
     private static boolean contains(int[] a, int v) {
         for (int x : a) if (x == v) return true;
         return false;
@@ -308,7 +374,7 @@ public class BapeHackScreen extends Screen {
 
         for (int i = 0; i < l.size(); i++) {
             Setting st = l.get(i);
-            sh += (rowH(st.type) + (st.type == 4 ? 22 * sm(st.expand) : 0f)) * sm(st.shown);
+            sh += rowHeight(st) * sm(st.shown);
             if (cat >= 0 && i == openColor[cat]) sh += (PICK_H + 4) * sm(colorAnim[cat]);
         }
 
@@ -526,6 +592,7 @@ public class BapeHackScreen extends Screen {
         for (List<Setting> l : settings) {
             for (Setting st : l) {
                 if (st.type == 4) st.expand = approach(st.expand, st.open ? 1f : 0f, dt * 7f);
+                if (st.type == 5) animMessages(st, dt);
                 if (st.vis != null) st.shown = approach(st.shown, st.vis.getAsBoolean() ? 1f : 0f, dt * 7f);
             }
         }
@@ -914,6 +981,59 @@ public class BapeHackScreen extends Screen {
                     }
                 }
 
+                case 5 -> {
+                    List<String> ml = s.gl.get();
+                    float bw = w - 22f;
+                    float btnX = x + bw + 4f;
+                    int cnt = ml.size() - (s.remIdx >= 0 ? 1 : 0);
+
+                    txt(c, s.label, x + 5, cy + 5.5f, TEXT, a);
+
+                    boolean pv = live && in(mx, my, btnX - 2, cy + 1, 18, 18);
+                    s.hov = approach(s.hov, pv ? 1f : 0f, dtCur * 10f);
+                    float ph = sm(s.hov);
+                    float psx = btnX + shakeX(s.plusShake);
+
+                    box(c, psx, cy + 3f, 14f, 14f, 5f, mix(0x1CFFFFFF, 0x34FFFFFF, ph), a);
+                    outline(c, psx, cy + 3f, 14f, 14f, 5f, mix(0x30FFFFFF, (0x78 << 24) | ac, ph * 0.65f), a);
+                    sign(c, psx + 7f, cy + 10f, true, 0xFF000000 | ac, a);
+                    if (live) hits.add(new Hit(btnX - 2, cy + 1, 18, 18, 13, i, 0));
+
+                    float ry = cy + MSG_HEAD;
+                    for (int r = 0; r < ml.size() && r < s.ra.length; r++) {
+                        float k = sm(s.ra[r]);
+                        float ar = a * k * k;
+                        if (k >= 0.01f) {
+                            boolean ed = editS == s && editKind == 4 && editCh == r;
+                            boolean rl = live && r != s.remIdx && k > 0.9f;
+                            boolean hv = rl && in(mx, my, x, ry, bw, MSG_BOX);
+                            box(c, x, ry, bw, MSG_BOX, 6f, ed ? ((0x44 << 24) | ac) : (hv ? 0x2CFFFFFF : 0x22FFFFFF), ar);
+                            outline(c, x, ry, bw, MSG_BOX, 6f, ed ? ((0xC8 << 24) | ac) : 0x34FFFFFF, ar);
+                            String raw = ed ? buf.toString() : ml.get(r);
+                            String t;
+                            int tc = TEXT;
+                            if (raw.isEmpty() && !ed) {
+                                t = "Wpisz wiadomość...";
+                                tc = TEXT_DIM;
+                            } else {
+                                t = ed ? raw + cursor() : raw;
+                            }
+                            while (tw(t) > bw - 12 && t.length() > 1) t = t.substring(1);
+                            txt(c, t, x + 6, ry + 5.5f, tc, ar);
+                            boolean mv = rl && in(mx, my, btnX - 2, ry + 1, 18, 18);
+                            float msx = btnX + (r == s.minusShakeRow ? shakeX(s.minusShake) : 0f);
+                            box(c, msx, ry + 3f, 14f, 14f, 5f, mv ? 0x34FFFFFF : 0x1CFFFFFF, ar);
+                            outline(c, msx, ry + 3f, 14f, 14f, 5f, mv ? ((0x78 << 24) | ac) : 0x30FFFFFF, ar);
+                            sign(c, msx + 7f, ry + 10f, false, 0xFF000000 | ac, ar);
+                            if (rl) {
+                                hits.add(new Hit(x, ry, bw, MSG_BOX, 15, i, r));
+                                hits.add(new Hit(btnX - 2, ry + 1, 18, 18, 14, i, r));
+                            }
+                        }
+                        ry += MSG_ROW * k;
+                    }
+                }
+
                 default -> {
                     boolean ed = editS == s && editKind == 2;
 
@@ -930,7 +1050,7 @@ public class BapeHackScreen extends Screen {
                 }
             }
 
-            cy += (rowH(s.type) + (s.type == 4 ? 22 * sm(s.expand) : 0f)) * vk;
+            cy += rowHeight(s) * vk;
             if (cat >= 0 && i == openColor[cat]) cy += (PICK_H + 4) * sm(colorAnim[cat]);
         }
     }
@@ -1211,6 +1331,33 @@ public class BapeHackScreen extends Screen {
                 s.open = !s.open;
             }
             case 12 -> list.get(hit.a).si.accept(hit.b);
+            case 13 -> {
+                Setting s = list.get(hit.a);
+                List<String> ml = s.gl.get();
+                int cnt = ml.size() - (s.remIdx >= 0 ? 1 : 0);
+                if (cnt >= s.maxItems) {
+                    s.plusShake = Util.getMeasuringTimeMs();
+                } else {
+                    ml.add("");
+                    s.ra[ml.size() - 1] = 0f;
+                    startEdit(4, s, ml.size() - 1, "");
+                }
+            }
+            case 14 -> {
+                Setting s = list.get(hit.a);
+                List<String> ml = s.gl.get();
+                int cnt = ml.size() - (s.remIdx >= 0 ? 1 : 0);
+                if (cnt <= 1) {
+                    s.minusShake = Util.getMeasuringTimeMs();
+                    s.minusShakeRow = hit.b;
+                } else if (s.remIdx < 0) {
+                    s.remIdx = hit.b;
+                }
+            }
+            case 15 -> {
+                Setting s = list.get(hit.a);
+                startEdit(4, s, hit.b, s.gl.get().get(hit.b));
+            }
             default -> { }
         }
 
@@ -1261,6 +1408,11 @@ public class BapeHackScreen extends Screen {
             if ((Character.isDigit(chr) || chr == '.' || chr == ',') && buf.length() < 6) buf.append(chr);
         } else if (editKind == 3) {
             if (Character.isDigit(chr) && buf.length() < 3) buf.append(chr);
+        } else if (editKind == 4) {
+            if (chr >= 32 && chr != 127 && chr != 167 && buf.length() < 256) {
+                buf.append(chr);
+                msgSet();
+            }
         } else if (chr >= 32 && buf.length() < editS.maxLen) {
             buf.append(chr);
             editS.ss.accept(buf.toString());
@@ -1279,6 +1431,14 @@ public class BapeHackScreen extends Screen {
             } else if (keyCode == GLFW.GLFW_KEY_BACKSPACE && buf.length() > 0) {
                 buf.setLength(buf.length() - 1);
                 if (editKind == 2) editS.ss.accept(buf.toString());
+                else if (editKind == 4) msgSet();
+            } else if (editKind == 4 && keyCode == GLFW.GLFW_KEY_V && Screen.hasControlDown()) {
+                String clip = this.client.keyboard.getClipboard();
+                for (int i = 0; i < clip.length() && buf.length() < 256; i++) {
+                    char ch = clip.charAt(i);
+                    if (ch >= 32 && ch != 127 && ch != 167) buf.append(ch);
+                }
+                msgSet();
             }
 
             return true;
