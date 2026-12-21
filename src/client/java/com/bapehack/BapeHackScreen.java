@@ -28,7 +28,7 @@ import java.util.function.Supplier;
 public class BapeHackScreen extends Screen {
 
     private static final String[] CAT = {"PvP", "Visual", "Utility"};
-    private static final int[][] CATMODS = {{3, 4, 5, 11}, {0, 6, 8}, {2, 7, 1, 9, 10, 12}};
+    private static final int[][] CATMODS = {{3, 4, 5, 11}, {0, 6, 8}, {2, 7, 1, 9, 10}};
     private static final int N = 13;
 
     private static final float CW = 150f, GAP = 10f, HEAD = 30f, CARD_H = 22f, STEP = 26f;
