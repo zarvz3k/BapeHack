@@ -1727,7 +1727,7 @@ private static void renderPearlMarkers(DrawContext ctx) {
 
         spammerEnabled = Boolean.parseBoolean(p.getProperty("spammerEnabled", "false").trim());
 
-        try {
+               try {
             spammerInterval = Math.max(1, Math.min(10, Integer.parseInt(p.getProperty("spammerInterval", "3").trim())));
 
             int cnt = Math.max(1, Math.min(5, Integer.parseInt(p.getProperty("spammerCount", "1").trim())));
@@ -1735,3 +1735,10 @@ private static void renderPearlMarkers(DrawContext ctx) {
             spammerMessages.clear();
 
             for (int i = 0; i < cnt; i++) {
+                spammerMessages.add(p.getProperty("spammerMsg" + i, ""));
+            }
+        } catch (NumberFormatException ignored) {
+            if (spammerMessages.isEmpty()) spammerMessages.add("");
+        }
+    }
+}
